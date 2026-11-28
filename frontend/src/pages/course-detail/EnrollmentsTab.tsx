@@ -9,7 +9,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Search, Shuffle } from 'lucide-react';
+import { Plus, Search, Shuffle, UserMinus } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { Field, Label, Select, ErrorText, HelpText, Form, FormActions } from '@/components/ui/FormField';
@@ -84,6 +84,16 @@ export function EnrollmentsTab({ courseId, enrollments, canManage, canIssueCerti
             toast.success('Status da matrícula atualizado.');
         },
         onError: (error: unknown) => toast.error(apiErrorMessage(error, 'Não foi possível atualizar a matrícula.')),
+    });
+
+    const removeMutation = useMutation({
+        mutationFn: (enrollmentId: string) => enrollmentsApi.remove(courseId, enrollmentId),
+        onSuccess: () => {
+            toast.success('Aluno desmatriculado da turma.');
+            invalidateEnrollments();
+            onCourseChanged();
+        },
+        onError: (error: unknown) => toast.error(apiErrorMessage(error, 'Não foi possível desmatricular o aluno.')),
     });
 
     /**
@@ -217,6 +227,7 @@ export function EnrollmentsTab({ courseId, enrollments, canManage, canIssueCerti
                                 {groups.length > 0 && <Th>Grupo</Th>}
                                 <Th>Status</Th>
                                 {canIssueCertificates && <Th>Certificado</Th>}
+                                {canManage && <Th>Ações</Th>}
                             </tr>
                         </Thead>
                         <tbody>
@@ -273,6 +284,31 @@ export function EnrollmentsTab({ courseId, enrollments, canManage, canIssueCerti
                                                     Emitir certificado
                                                 </Button>
                                             )}
+                                        </Td>
+                                    )}
+                                    {canManage && (
+                                        <Td>
+                                            <Button
+                                                $variant="ghost"
+                                                disabled={removeMutation.isPending || Boolean(enrollment.certificate)}
+                                                title={
+                                                    enrollment.certificate
+                                                        ? 'Não é possível desmatricular um aluno que já possui certificado emitido.'
+                                                        : `Desmatricular ${enrollment.studentProfile.user.name}`
+                                                }
+                                                onClick={() => {
+                                                    if (
+                                                        !window.confirm(
+                                                            `Desmatricular ${enrollment.studentProfile.user.name} desta turma?\n\nA matrícula e as presenças lançadas para este aluno nesta turma serão removidas permanentemente.`,
+                                                        )
+                                                    ) {
+                                                        return;
+                                                    }
+                                                    removeMutation.mutate(enrollment.id);
+                                                }}
+                                            >
+                                                <UserMinus size={14} /> Desmatricular
+                                            </Button>
                                         </Td>
                                     )}
                                 </Tr>

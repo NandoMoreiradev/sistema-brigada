@@ -205,4 +205,27 @@ export class EnrollmentsService {
 
         return updated;
     }
+
+    async remove(courseId: string, organizationId: string, enrollmentId: string) {
+        const enrollment = await this.prisma.enrollment.findFirst({
+            where: { id: enrollmentId, courseId, organizationId },
+            include: { certificate: { select: { id: true } } },
+        });
+        if (!enrollment) {
+            throw new NotFoundException(`Matrícula com ID ${enrollmentId} não encontrada nesta turma.`);
+        }
+        if (enrollment.certificate) {
+            throw new ConflictException(
+                'Não é possível desmatricular um aluno que já possui certificado emitido nesta turma. Se precisar, altere o status da matrícula para Cancelada.',
+            );
+        }
+
+        // Deleção física (`hardDelete: true`) para liberar a restrição única
+        // `(studentProfileId, courseId)` e permitir nova matrícula futura na mesma turma;
+        // presenças vinculadas são removidas em cascata pelo banco.
+        await this.prisma.enrollment.delete({
+            where: { id: enrollmentId, hardDelete: true } as any,
+        });
+        return { id: enrollmentId };
+    }
 }

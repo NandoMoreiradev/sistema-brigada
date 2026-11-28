@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Patch, Param, UseGuards, BadRequestException } from '@nestjs/common';
+import { Controller, Get, Post, Body, Patch, Delete, Param, UseGuards, BadRequestException } from '@nestjs/common';
 import { EnrollmentsService } from './enrollments.service';
 import { CreateEnrollmentDto } from './dto/create-enrollment.dto';
 import { CreateBulkEnrollmentDto } from './dto/create-bulk-enrollment.dto';
@@ -66,5 +66,15 @@ export class EnrollmentsController {
         @ActiveOrganizationId() organizationId: string | undefined,
     ) {
         return this.enrollmentsService.updateStatus(courseId, this.requireOrganizationId(organizationId), enrollmentId, dto);
+    }
+
+    @Delete(':enrollmentId')
+    @RequirePermission('courses:manage')
+    remove(
+        @Param('courseId') courseId: string,
+        @Param('enrollmentId') enrollmentId: string,
+        @ActiveOrganizationId() organizationId: string | undefined,
+    ) {
+        return this.enrollmentsService.remove(courseId, this.requireOrganizationId(organizationId), enrollmentId);
     }
 }

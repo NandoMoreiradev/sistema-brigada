@@ -332,4 +332,7 @@ export const enrollmentsApi = {
         const { data } = await api.patch<Enrollment>(`/courses/${courseId}/enrollments/${enrollmentId}`, { status });
         return data;
     },
+    remove: async (courseId: string, enrollmentId: string) => {
+        await api.delete(`/courses/${courseId}/enrollments/${enrollmentId}`);
+    },
 };
