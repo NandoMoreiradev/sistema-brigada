@@ -95,7 +95,7 @@ export interface DeletionCheck {
 }
 
 export const peopleApi = {
-    list: async (params?: { search?: string; hasStudentProfile?: boolean; limit?: number }) => {
+    list: async (params?: { search?: string; hasStudentProfile?: boolean; page?: number; limit?: number }) => {
         const { data } = await api.get<Paginated<OrgPerson>>('/users', { params: { limit: 100, ...params } });
         return data;
     },

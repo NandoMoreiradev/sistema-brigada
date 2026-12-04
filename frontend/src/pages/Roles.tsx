@@ -8,9 +8,10 @@
 // "courses:manage", sem "certificates:manage").
 
 import { useState } from 'react';
-import { ShieldCheck, Plus, Pencil, Trash2 } from 'lucide-react';
+import { ShieldCheck, Plus, Pencil, Trash2, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useForm } from 'react-hook-form';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useDebounce } from 'use-debounce';
 import { PageLayout } from '@/components/layout/PageLayout';
 import { TrashButton } from '@/components/trash/TrashModal';
 import { Button } from '@/components/ui/Button';
@@ -57,12 +58,17 @@ function PermissionChecklist({
     );
 }
 
+const PEOPLE_PAGE_SIZE = 20;
+
 export default function Roles() {
     const [modalOpen, setModalOpen] = useState(false);
     const [editing, setEditing] = useState<RoleAssignment | null>(null);
     const [directPermModalOpen, setDirectPermModalOpen] = useState(false);
     const [editingPerson, setEditingPerson] = useState<OrgPerson | null>(null);
     const [directPermissionIds, setDirectPermissionIds] = useState<string[]>([]);
+    const [peopleSearch, setPeopleSearch] = useState('');
+    const [debouncedPeopleSearch] = useDebounce(peopleSearch.trim(), 300);
+    const [peoplePage, setPeoplePage] = useState(1);
     const queryClient = useQueryClient();
 
     const { data: roleAssignments, isLoading } = useQuery({
@@ -73,7 +79,20 @@ export default function Roles() {
         queryKey: ['permissions'],
         queryFn: () => permissionsApi.listGrouped(),
     });
-    const { data: peopleData } = useQuery({ queryKey: ['people', {}], queryFn: () => peopleApi.list() });
+    const {
+        data: peopleData,
+        isLoading: isLoadingPeople,
+        isPlaceholderData: isPlaceholderPeople,
+    } = useQuery({
+        queryKey: ['people', { search: debouncedPeopleSearch, page: peoplePage, limit: PEOPLE_PAGE_SIZE }],
+        queryFn: () =>
+            peopleApi.list({
+                search: debouncedPeopleSearch || undefined,
+                page: peoplePage,
+                limit: PEOPLE_PAGE_SIZE,
+            }),
+        placeholderData: keepPreviousData,
+    });
 
     const { register, handleSubmit, reset, watch, setValue, formState: { errors } } = useForm<RoleFormData>({
         defaultValues: { name: '', permissionIds: [] },
@@ -150,6 +169,10 @@ export default function Roles() {
     };
 
     const people = peopleData?.data ?? [];
+    const totalPeople = peopleData?.total ?? 0;
+    const totalPeoplePages = Math.max(1, peopleData?.totalPages ?? 1);
+    const firstItemIndex = totalPeople === 0 ? 0 : (peoplePage - 1) * PEOPLE_PAGE_SIZE + 1;
+    const lastItemIndex = Math.min(peoplePage * PEOPLE_PAGE_SIZE, totalPeople);
 
     return (
         <PageLayout title="Cargos" subtitle="Permissões da equipe administrativa" icon={<ShieldCheck size={16} />} actions={<TrashButton entity="roles" />}>
@@ -192,10 +215,32 @@ export default function Roles() {
                 {!isLoading && (roleAssignments ?? []).length === 0 && <EmptyState>Nenhum cargo cadastrado ainda.</EmptyState>}
             </TableWrapper>
 
-            <div style={{ marginTop: '1.5rem', marginBottom: '0.5rem', fontWeight: 700, fontSize: '0.9375rem' }}>
-                Pessoas
+            <div
+                style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.75rem',
+                    marginTop: '1.5rem',
+                    marginBottom: '0.75rem',
+                }}
+            >
+                <div style={{ fontWeight: 700, fontSize: '0.9375rem' }}>
+                    Pessoas {totalPeople > 0 ? `(${totalPeople})` : ''}
+                </div>
+                <Field style={{ flex: '1 1 240px', maxWidth: 360, minWidth: 0, marginBottom: 0 }}>
+                    <Input
+                        placeholder="Buscar por nome ou e-mail..."
+                        value={peopleSearch}
+                        onChange={(e) => {
+                            setPeopleSearch(e.target.value);
+                            setPeoplePage(1);
+                        }}
+                    />
+                </Field>
             </div>
-            <TableWrapper>
+            <TableWrapper style={{ opacity: isPlaceholderPeople ? 0.7 : 1, transition: 'opacity 0.15s ease' }}>
                 <Table>
                     <Thead>
                         <tr>
@@ -234,8 +279,57 @@ export default function Roles() {
                         ))}
                     </tbody>
                 </Table>
-                {people.length === 0 && <EmptyState>Nenhuma pessoa cadastrada ainda.</EmptyState>}
+                {isLoadingPeople && people.length === 0 && <EmptyState>Carregando pessoas...</EmptyState>}
+                {!isLoadingPeople && people.length === 0 && (
+                    <EmptyState>
+                        {debouncedPeopleSearch
+                            ? 'Nenhuma pessoa encontrada para essa busca.'
+                            : 'Nenhuma pessoa cadastrada ainda.'}
+                    </EmptyState>
+                )}
             </TableWrapper>
+            {totalPeople > 0 && (
+                <div
+                    style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '0.75rem',
+                        marginTop: '0.75rem',
+                        fontSize: '0.8125rem',
+                        color: '#6c757d',
+                    }}
+                >
+                    <span>
+                        Mostrando {firstItemIndex}–{lastItemIndex} de {totalPeople}{' '}
+                        {totalPeople === 1 ? 'pessoa' : 'pessoas'}
+                    </span>
+                    {totalPeoplePages > 1 && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                            <Button
+                                type="button"
+                                $variant="secondary"
+                                disabled={peoplePage <= 1 || isPlaceholderPeople}
+                                onClick={() => setPeoplePage((p) => Math.max(1, p - 1))}
+                            >
+                                <ChevronLeft size={14} /> Anterior
+                            </Button>
+                            <span>
+                                Página {peoplePage} de {totalPeoplePages}
+                            </span>
+                            <Button
+                                type="button"
+                                $variant="secondary"
+                                disabled={peoplePage >= totalPeoplePages || isPlaceholderPeople}
+                                onClick={() => setPeoplePage((p) => Math.min(totalPeoplePages, p + 1))}
+                            >
+                                Próxima <ChevronRight size={14} />
+                            </Button>
+                        </div>
+                    )}
+                </div>
+            )}
 
             <Modal
                 open={directPermModalOpen}
