@@ -199,6 +199,10 @@ const CategoryRow = styled.div`
 
 const NO_CATEGORY = '__none__';
 
+function normalizeSearch(text: string) {
+    return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
 function PromoteModal({ open, onOpenChange, categories, staffUserIds }: { open: boolean; onOpenChange: (open: boolean) => void; categories: StaffCategory[]; staffUserIds: Set<string> }) {
     const queryClient = useQueryClient();
     const { user } = useAuth();
@@ -366,6 +370,7 @@ function CategoriesModal({ open, onOpenChange, categories }: { open: boolean; on
 export default function Staff() {
     const [promoteOpen, setPromoteOpen] = useState(false);
     const [categoriesOpen, setCategoriesOpen] = useState(false);
+    const [search, setSearch] = useState('');
     const [categoryFilter, setCategoryFilter] = useState('');
     const [certifyingMember, setCertifyingMember] = useState<StaffMember | null>(null);
     const queryClient = useQueryClient();
@@ -393,10 +398,10 @@ export default function Staff() {
     });
 
     const staffUserIds = useMemo(() => new Set((staff ?? []).map((s) => s.user.id)), [staff]);
+    const searchTerm = normalizeSearch(search.trim());
     const listed = (staff ?? []).filter((member) => {
-        if (!categoryFilter) return true;
-        if (categoryFilter === NO_CATEGORY) return member.category === null;
-        return member.category?.id === categoryFilter;
+        if (categoryFilter && (member.category?.id ?? NO_CATEGORY) !== categoryFilter) return false;
+        return !searchTerm || [member.user.name, member.user.email].some((value) => normalizeSearch(value).includes(searchTerm));
     });
 
     // Mantém o modal de certificações em sincronia com a lista depois de um invalidate
@@ -422,12 +427,23 @@ export default function Staff() {
             }
         >
             {(staff ?? []).length > 0 && (
-                <div style={{ marginBottom: '0.75rem', maxWidth: 260 }}>
-                    <Select aria-label="Filtrar por categoria" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
-                        <option value="">Todas as categorias</option>
-                        {categories.map((c) => <option key={c.id} value={c.id}>{c.name} ({c._count?.members ?? 0})</option>)}
-                        <option value={NO_CATEGORY}>Sem categoria ({(staff ?? []).filter((m) => m.category === null).length})</option>
-                    </Select>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.75rem' }}>
+                    <Field style={{ flex: '1 1 260px', maxWidth: 420, minWidth: 0, marginBottom: 0 }}>
+                        <Input
+                            type="search"
+                            aria-label="Buscar membro da equipe por nome ou e-mail"
+                            placeholder="Buscar por nome ou e-mail"
+                            value={search}
+                            onChange={(e) => setSearch(e.target.value)}
+                        />
+                    </Field>
+                    <Field style={{ flex: '1 1 200px', maxWidth: 260, minWidth: 0, marginBottom: 0 }}>
+                        <Select aria-label="Filtrar por categoria" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
+                            <option value="">Todas as categorias</option>
+                            {categories.map((c) => <option key={c.id} value={c.id}>{c.name} ({c._count?.members ?? 0})</option>)}
+                            <option value={NO_CATEGORY}>Sem categoria ({(staff ?? []).filter((m) => m.category === null).length})</option>
+                        </Select>
+                    </Field>
                 </div>
             )}
             <TableWrapper>
@@ -484,7 +500,9 @@ export default function Staff() {
                     </tbody>
                 </Table>
                 {!isLoading && (staff ?? []).length === 0 && <EmptyState>Nenhum membro na equipe de atuação ainda.</EmptyState>}
-                {!isLoading && (staff ?? []).length > 0 && listed.length === 0 && <EmptyState>Ninguém nessa categoria.</EmptyState>}
+                {!isLoading && (staff ?? []).length > 0 && listed.length === 0 && (
+                    <EmptyState>{searchTerm ? 'Nenhum membro encontrado com esses filtros.' : 'Ninguém nessa categoria.'}</EmptyState>
+                )}
             </TableWrapper>
 
             <PromoteModal open={promoteOpen} onOpenChange={setPromoteOpen} categories={categories} staffUserIds={staffUserIds} />
