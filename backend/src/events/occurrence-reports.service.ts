@@ -11,7 +11,10 @@ import { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 /** Tipos de ocorrência que merecem alerta imediato a quem administra eventos, não só ficar registrado na aba. */
 const CRITICAL_OCCURRENCE_TYPES = ['MEDICAL', 'SAFETY'];
 
-const withCreatedBy = { createdBy: { select: { id: true, name: true } } } as const;
+const withReportRelations = {
+    createdBy: { select: { id: true, name: true } },
+    _count: { select: { files: true } },
+} as const;
 
 @Injectable()
 export class OccurrenceReportsService {
@@ -36,7 +39,7 @@ export class OccurrenceReportsService {
                 audioUrl: dto.audioUrl,
                 createdByUserId,
             },
-            include: withCreatedBy,
+            include: withReportRelations,
         });
 
         if (CRITICAL_OCCURRENCE_TYPES.includes(dto.type)) {
@@ -83,7 +86,7 @@ export class OccurrenceReportsService {
         return this.prisma.occurrenceReport.findMany({
             where: { eventOperationId: operation.id },
             orderBy: { createdAt: 'desc' },
-            include: withCreatedBy,
+            include: withReportRelations,
         });
     }
 
@@ -108,7 +111,7 @@ export class OccurrenceReportsService {
                 description: dto.description,
                 audioUrl: dto.audioUrl,
             },
-            include: withCreatedBy,
+            include: withReportRelations,
         });
     }
 

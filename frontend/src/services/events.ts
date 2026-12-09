@@ -249,6 +249,7 @@ export interface OccurrenceReport {
     createdByUserId: string;
     createdBy: { id: string; name: string };
     createdAt: string;
+    _count?: { files: number };
 }
 
 export const occurrenceReportsApi = {

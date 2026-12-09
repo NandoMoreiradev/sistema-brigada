@@ -4,8 +4,8 @@
 // um "⋯". Registrar é aberto a todos; editar exige ser o autor ou `events:manage`; remover exige
 // `events:manage`.
 
-import { useState } from 'react';
-import { Plus, Paperclip, Pencil, Trash2, Volume2, ExternalLink, Stethoscope, ShieldAlert, Users, FileText, type LucideIcon } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Plus, Paperclip, Pencil, Trash2, Volume2, ExternalLink, Stethoscope, ShieldAlert, Users, FileText, Image, Video, Eye, X, type LucideIcon } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/Button';
@@ -55,14 +55,63 @@ const OCCURRENCE_FILE_ALLOWED_TYPES = [
     'image/webp',
     'image/gif',
     'image/svg+xml',
+    'video/mp4',
+    'video/quicktime',
+    'video/webm',
+    'video/x-matroska',
 ];
-const OCCURRENCE_FILE_MAX_SIZE = 25 * 1024 * 1024; // 25MB — mesmo padrão de media.service.ts
+const OCCURRENCE_FILE_MAX_SIZE = 100 * 1024 * 1024; // 100MB — mesmo padrão de media.service.ts
+
+function formatFileSize(bytes: number) {
+    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function AttachmentTypeIcon({ mimeType }: { mimeType?: string | null }) {
+    if (mimeType?.startsWith('image/')) return <Image size={14} />;
+    if (mimeType?.startsWith('video/')) return <Video size={14} />;
+    return <FileText size={14} />;
+}
+
+function OccurrenceMediaPreview({ file }: { file: OccurrenceReportFile }) {
+    const [open, setOpen] = useState(false);
+    const isImage = file.mimeType?.startsWith('image/');
+    const isVideo = file.mimeType?.startsWith('video/');
+    if (!file.externalUrl || (!isImage && !isVideo)) return null;
+
+    return (
+        <>
+            <InlineAction type="button" onClick={() => setOpen(true)}>
+                <Eye size={13} /> Visualizar
+            </InlineAction>
+            <Modal open={open} onOpenChange={setOpen} title={file.name}>
+                {isImage && (
+                    <img
+                        src={file.externalUrl}
+                        alt={file.name}
+                        style={{ maxWidth: '100%', maxHeight: '70vh', borderRadius: 8, display: 'block', margin: '0 auto' }}
+                    />
+                )}
+                {isVideo && (
+                    <video
+                        src={file.externalUrl}
+                        controls
+                        style={{ width: '100%', maxHeight: '70vh', borderRadius: 8 }}
+                    />
+                )}
+            </Modal>
+        </>
+    );
+}
 
 export function OccurrencesTab({ eventId }: { eventId: string }) {
     const [modalOpen, setModalOpen] = useState(false);
     const [editing, setEditing] = useState<OccurrenceReport | null>(null);
     const [audioFile, setAudioFile] = useState<File | null>(null);
     const [isUploadingAudio, setIsUploadingAudio] = useState(false);
+    const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+    const [isUploadingPendingFiles, setIsUploadingPendingFiles] = useState(false);
+    const pendingFileInputRef = useRef<HTMLInputElement | null>(null);
     const [typeFilter, setTypeFilter] = useState<string>('all');
     const [attachmentsFor, setAttachmentsFor] = useState<OccurrenceReport | null>(null);
     const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
@@ -76,6 +125,28 @@ export function OccurrencesTab({ eventId }: { eventId: string }) {
     const { data: reports } = useQuery({ queryKey: ['events', eventId, 'occurrence-reports'], queryFn: () => occurrenceReportsApi.list(eventId) });
     const { register, handleSubmit, reset } = useForm<{ type: string; title: string; description: string }>();
 
+    const handleSelectPendingFiles = (fileList: FileList | null) => {
+        if (!fileList || fileList.length === 0) return;
+        const valid: File[] = [];
+        for (const file of Array.from(fileList)) {
+            if (!OCCURRENCE_FILE_ALLOWED_TYPES.includes(file.type)) {
+                toast.error(`"${file.name}": tipo não permitido. Envie imagem, vídeo, PDF, DOC ou DOCX.`);
+                continue;
+            }
+            if (file.size > OCCURRENCE_FILE_MAX_SIZE) {
+                toast.error(`"${file.name}": tamanho máximo de 100MB.`);
+                continue;
+            }
+            valid.push(file);
+        }
+        if (valid.length > 0) {
+            setPendingFiles((prev) => [...prev, ...valid]);
+        }
+        if (pendingFileInputRef.current) {
+            pendingFileInputRef.current.value = '';
+        }
+    };
+
     const saveMutation = useMutation({
         mutationFn: async (input: { type: string; title: string; description?: string }) => {
             let audioUrl = editing?.audioUrl ?? undefined;
@@ -88,19 +159,42 @@ export function OccurrencesTab({ eventId }: { eventId: string }) {
                     setIsUploadingAudio(false);
                 }
             }
-            return editing
-                ? occurrenceReportsApi.update(eventId, editing.id, { ...input, audioUrl })
-                : occurrenceReportsApi.create(eventId, { ...input, audioUrl });
+            const savedReport = editing
+                ? await occurrenceReportsApi.update(eventId, editing.id, { ...input, audioUrl })
+                : await occurrenceReportsApi.create(eventId, { ...input, audioUrl });
+
+            if (pendingFiles.length > 0) {
+                setIsUploadingPendingFiles(true);
+                try {
+                    for (const file of pendingFiles) {
+                        const { fileUrl, storageKey } = await mediaApi.upload(file, 'occurrence-files');
+                        await occurrenceReportFilesApi.create(eventId, savedReport.id, {
+                            name: file.name,
+                            storageKey,
+                            externalUrl: fileUrl,
+                            mimeType: file.type,
+                        });
+                    }
+                } finally {
+                    setIsUploadingPendingFiles(false);
+                }
+            }
+
+            return savedReport;
         },
-        onSuccess: () => {
+        onSuccess: (savedReport) => {
             toast.success(editing ? 'Relatório atualizado.' : 'Relatório registrado.');
             queryClient.invalidateQueries({ queryKey: ['events', eventId, 'occurrence-reports'] });
+            queryClient.invalidateQueries({ queryKey: ['events', eventId, 'occurrence-reports', savedReport.id, 'files'] });
             setModalOpen(false);
             setAudioFile(null);
+            setPendingFiles([]);
             setEditing(null);
         },
-        onError: (error: any) =>
-            toast.error(error?.response?.data?.message || (editing ? 'Não foi possível atualizar o relatório.' : 'Não foi possível registrar o relatório.')),
+        onError: (error: any) => {
+            queryClient.invalidateQueries({ queryKey: ['events', eventId, 'occurrence-reports'] });
+            toast.error(error?.response?.data?.message || error?.message || (editing ? 'Não foi possível atualizar o relatório.' : 'Não foi possível registrar o relatório.'));
+        },
     });
 
     const removeMutation = useMutation({
@@ -122,10 +216,10 @@ export function OccurrencesTab({ eventId }: { eventId: string }) {
         mutationFn: async () => {
             if (!attachmentFile || !attachmentsFor) throw new Error('Selecione um arquivo.');
             if (!OCCURRENCE_FILE_ALLOWED_TYPES.includes(attachmentFile.type)) {
-                throw new Error('Tipo de arquivo não permitido. Envie PDF, DOC, DOCX ou uma imagem.');
+                throw new Error('Tipo de arquivo não permitido. Envie imagem, vídeo, PDF, DOC ou DOCX.');
             }
             if (attachmentFile.size > OCCURRENCE_FILE_MAX_SIZE) {
-                throw new Error('O arquivo deve ter no máximo 25MB.');
+                throw new Error('O arquivo deve ter no máximo 100MB.');
             }
             setIsUploadingAttachment(true);
             try {
@@ -142,6 +236,7 @@ export function OccurrencesTab({ eventId }: { eventId: string }) {
         },
         onSuccess: () => {
             toast.success('Arquivo anexado.');
+            queryClient.invalidateQueries({ queryKey: ['events', eventId, 'occurrence-reports'] });
             queryClient.invalidateQueries({ queryKey: ['events', eventId, 'occurrence-reports', attachmentsFor?.id, 'files'] });
             setAttachmentFile(null);
         },
@@ -152,6 +247,7 @@ export function OccurrencesTab({ eventId }: { eventId: string }) {
         mutationFn: (fileId: string) => occurrenceReportFilesApi.remove(eventId, attachmentsFor!.id, fileId),
         onSuccess: () => {
             toast.success('Anexo removido.');
+            queryClient.invalidateQueries({ queryKey: ['events', eventId, 'occurrence-reports'] });
             queryClient.invalidateQueries({ queryKey: ['events', eventId, 'occurrence-reports', attachmentsFor?.id, 'files'] });
         },
         onError: (error: any) => toast.error(error?.response?.data?.message || 'Não foi possível remover o anexo.'),
@@ -166,12 +262,14 @@ export function OccurrencesTab({ eventId }: { eventId: string }) {
     const openNew = () => {
         reset({ type: 'GENERAL', title: '', description: '' });
         setAudioFile(null);
+        setPendingFiles([]);
         setEditing(null);
         setModalOpen(true);
     };
     const openEdit = (r: OccurrenceReport) => {
         reset({ type: r.type, title: r.title, description: r.description ?? '' });
         setAudioFile(null);
+        setPendingFiles([]);
         setEditing(r);
         setModalOpen(true);
     };
@@ -220,6 +318,11 @@ export function OccurrencesTab({ eventId }: { eventId: string }) {
                                         {OCCURRENCE_TYPES.find((t) => t.value === r.type)?.label ?? r.type} · {r.createdBy.name} · {formatAppDate(r.createdAt, 'dd/MM/yyyy HH:mm')}
                                     </span>
                                 </RowMain>
+                                {(r._count?.files ?? 0) > 0 && (
+                                    <InlineAction type="button" onClick={() => setAttachmentsFor(r)} title="Ver anexos">
+                                        <Paperclip size={13} /> {r._count!.files}
+                                    </InlineAction>
+                                )}
                                 {r.audioUrl && <OccurrenceAudioPlayer url={r.audioUrl} />}
                                 <ActionMenu trigger={<MoreButton label={`Ações de ${r.title}`} />} entries={entries} />
                             </CompactRow>
@@ -259,10 +362,82 @@ export function OccurrencesTab({ eventId }: { eventId: string }) {
                         )}
                         <AudioRecorder onRecorded={setAudioFile} disabled={saveMutation.isPending} />
                     </Field>
+                    <Field>
+                        <Label>Imagens, vídeos ou documentos (opcional)</Label>
+                        <input
+                            ref={pendingFileInputRef}
+                            type="file"
+                            multiple
+                            accept={OCCURRENCE_FILE_ALLOWED_TYPES.join(',')}
+                            style={{ display: 'none' }}
+                            onChange={(e) => handleSelectPendingFiles(e.target.files)}
+                            disabled={saveMutation.isPending}
+                        />
+                        <div>
+                            <Button
+                                type="button"
+                                $variant="secondary"
+                                disabled={saveMutation.isPending}
+                                onClick={() => pendingFileInputRef.current?.click()}
+                            >
+                                <Paperclip size={16} /> Anexar foto, vídeo ou arquivo
+                            </Button>
+                        </div>
+                        <HelpText>Imagens, vídeos (MP4, MOV, WebM, MKV), PDF, DOC ou DOCX, até 100MB cada.</HelpText>
+                        {editing && (editing._count?.files ?? 0) > 0 && (
+                            <HelpText>
+                                Este relatório já possui {editing._count!.files} anexo(s). Novos arquivos serão adicionados a ele.
+                            </HelpText>
+                        )}
+                        {pendingFiles.length > 0 && (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
+                                {pendingFiles.map((file, idx) => (
+                                    <div
+                                        key={`${file.name}-${file.size}-${idx}`}
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'space-between',
+                                            gap: 8,
+                                            padding: '6px 10px',
+                                            borderRadius: 6,
+                                            border: '1px solid #e2e8f0',
+                                            fontSize: '0.8125rem',
+                                        }}
+                                    >
+                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, overflow: 'hidden' }}>
+                                            <AttachmentTypeIcon mimeType={file.type} />
+                                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                {file.name}
+                                            </span>
+                                            <span style={{ color: '#64748b', flexShrink: 0 }}>({formatFileSize(file.size)})</span>
+                                        </span>
+                                        <Button
+                                            type="button"
+                                            $variant="ghost"
+                                            disabled={saveMutation.isPending}
+                                            onClick={() => setPendingFiles((prev) => prev.filter((_, i) => i !== idx))}
+                                            title="Remover arquivo"
+                                        >
+                                            <X size={14} />
+                                        </Button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </Field>
                     <FormActions>
                         <Button type="button" $variant="secondary" onClick={() => setModalOpen(false)}>Cancelar</Button>
                         <Button type="submit" disabled={saveMutation.isPending}>
-                            {isUploadingAudio ? 'Enviando áudio...' : saveMutation.isPending ? 'Salvando...' : editing ? 'Salvar' : 'Registrar'}
+                            {isUploadingAudio
+                                ? 'Enviando áudio...'
+                                : isUploadingPendingFiles
+                                  ? 'Enviando anexos...'
+                                  : saveMutation.isPending
+                                    ? 'Salvando...'
+                                    : editing
+                                      ? 'Salvar'
+                                      : 'Registrar'}
                         </Button>
                     </FormActions>
                 </Form>
@@ -279,12 +454,20 @@ export function OccurrencesTab({ eventId }: { eventId: string }) {
                         <tbody>
                             {(attachments ?? []).map((f: OccurrenceReportFile) => (
                                 <Tr key={f.id}>
-                                    <Td>{f.name}</Td>
+                                    <Td>
+                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                            <AttachmentTypeIcon mimeType={f.mimeType} />
+                                            {f.name}
+                                        </span>
+                                    </Td>
                                     <Td>
                                         {f.externalUrl ? (
-                                            <a href={f.externalUrl} target="_blank" rel="noreferrer" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                                Abrir <ExternalLink size={12} />
-                                            </a>
+                                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                                                <OccurrenceMediaPreview file={f} />
+                                                <a href={f.externalUrl} target="_blank" rel="noreferrer" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                                    Abrir <ExternalLink size={12} />
+                                                </a>
+                                            </span>
                                         ) : '—'}
                                     </Td>
                                     {canEditAttachments && (
@@ -318,7 +501,7 @@ export function OccurrencesTab({ eventId }: { eventId: string }) {
                                 accept={OCCURRENCE_FILE_ALLOWED_TYPES.join(',')}
                                 onChange={(e) => setAttachmentFile(e.target.files?.[0] ?? null)}
                             />
-                            <HelpText>PDF, DOC, DOCX ou imagem, até 25MB.</HelpText>
+                            <HelpText>Imagens, vídeos (MP4, MOV, WebM, MKV), PDF, DOC ou DOCX, até 100MB.</HelpText>
                         </Field>
                         <FormActions>
                             <Button type="submit" disabled={!attachmentFile || addAttachmentMutation.isPending}>

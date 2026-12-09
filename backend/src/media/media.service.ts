@@ -56,7 +56,7 @@ const allowedMimeTypes: Record<UploadContext, string[]> = {
     avatars: IMAGE_TYPES,
     'email-templates': IMAGE_TYPES,
     'occurrence-audio': AUDIO_TYPES,
-    'occurrence-files': [...DOCUMENT_TYPES, ...IMAGE_TYPES],
+    'occurrence-files': [...DOCUMENT_TYPES, ...IMAGE_TYPES, ...VIDEO_TYPES],
 };
 
 const DEFAULT_MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25MB
@@ -64,6 +64,7 @@ const DEFAULT_MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25MB
 const maxFileSizeBytesByContext: Partial<Record<UploadContext, number>> = {
     'course-lessons': 500 * 1024 * 1024, // 500MB
     'course-lesson-files': 100 * 1024 * 1024, // 100MB — apostila/slides com imagem passam fácil de 25MB
+    'occurrence-files': 100 * 1024 * 1024, // 100MB — vídeos curtos de ocorrência passam fácil de 25MB
 };
 
 @Injectable()
