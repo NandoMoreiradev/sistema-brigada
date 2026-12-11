@@ -132,7 +132,18 @@ export interface AvailabilityBlock {
 /** staffMemberId → shiftId → motivo. Quem está livre não aparece. */
 export type AvailabilityMap = Record<string, Record<string, AvailabilityBlock>>;
 
+export interface CopyDayResult {
+    created: number;
+    skipped: { name: string; reason: string }[];
+    unmatchedShifts: number;
+}
+
 export const designationsApi = {
+    /** Copia a escala de um dia (yyyy-MM-dd) para outro; as cópias nascem pendentes. */
+    copyDay: async (eventId: string, input: { fromDay: string; toDay: string }) => {
+        const { data } = await api.post<CopyDayResult>(`/events/${eventId}/designations/copy-day`, input);
+        return data;
+    },
     /** Quem está bloqueado em cada um dos turnos (conflito de horário ou certificado vencido). */
     availability: async (eventId: string, shiftIds: string[]) => {
         const { data } = await api.get<AvailabilityMap>(`/events/${eventId}/designations/availability`, { params: { shiftIds: shiftIds.join(',') } });

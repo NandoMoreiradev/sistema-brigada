@@ -113,8 +113,9 @@ const Grid = styled.table`
     }
 `;
 
-const Cell = styled.button<{ $state: CoverageState; $clickable: boolean; $highlight: boolean }>`
+const Cell = styled.div<{ $state: CoverageState; $clickable: boolean; $highlight: boolean; $dropTarget: boolean }>`
     display: block;
+    box-sizing: border-box;
     width: 100%;
     min-width: 120px;
     text-align: left;
@@ -125,7 +126,7 @@ const Cell = styled.button<{ $state: CoverageState; $clickable: boolean; $highli
     color: inherit;
     font: inherit;
     cursor: ${({ $clickable }) => ($clickable ? 'pointer' : 'default')};
-    outline: ${({ $highlight, $state }) => ($highlight ? `3px solid ${INK[$state]}` : 'none')};
+    outline: ${({ $highlight, $dropTarget, $state }) => ($dropTarget ? `3px dashed ${INK[$state]}` : $highlight ? `3px solid ${INK[$state]}` : 'none')};
     outline-offset: 1px;
 
     &:hover {
@@ -155,6 +156,14 @@ const Cell = styled.button<{ $state: CoverageState; $clickable: boolean; $highli
     .name {
         display: block;
         line-height: 1.35;
+    }
+
+    .name[draggable='true'] {
+        cursor: grab;
+    }
+
+    .name[draggable='true']:hover {
+        text-decoration: underline dotted;
     }
 
     .pending {
@@ -217,6 +226,8 @@ interface CoverageMatrixProps {
     canManage: boolean;
     /** Clique numa célula: escalar alguém naquele turno/posto. */
     onCellClick: (shiftId: string, postId: string | null) => void;
+    /** Soltar uma pessoa (arrastada de outra célula) nesta célula. Sem isso, não há arrastar. */
+    onMovePerson?: (designationId: string, shiftId: string, postId: string | null) => void;
 }
 
 const cellId = (shiftId: string, postId: string | null) => `cov-${shiftId}-${postId ?? 'none'}`;
@@ -224,7 +235,9 @@ const cellId = (shiftId: string, postId: string | null) => `cov-${shiftId}-${pos
 /** Célula com vaga a preencher: vazia, ou abaixo da quantidade necessária. */
 const hasHole = (state: CoverageState, post: unknown) => post !== null && (state === 'empty' || state === 'partial');
 
-export function CoverageMatrix({ schedule, canManage, onCellClick }: CoverageMatrixProps) {
+export function CoverageMatrix({ schedule, canManage, onCellClick, onMovePerson }: CoverageMatrixProps) {
+    const [dropId, setDropId] = useState<string | null>(null);
+    const canDrag = canManage && !!onMovePerson;
     const [onlyHoles, setOnlyHoles] = useState(false);
     const [highlight, setHighlight] = useState<string | null>(null);
     const holeIndex = useRef(-1);
@@ -338,12 +351,23 @@ export function CoverageMatrix({ schedule, canManage, onCellClick }: CoverageMat
                                             <td key={block.shift.id} className={i === 0 || shifts[i - 1].day.key !== day.key ? 'day-start' : undefined}>
                                                 <Cell
                                                     id={id}
-                                                    type="button"
+                                                    role="button"
+                                                    tabIndex={clickable ? 0 : -1}
+                                                    aria-disabled={!clickable}
                                                     $state={state}
                                                     $clickable={clickable}
                                                     $highlight={highlight === id}
-                                                    disabled={!clickable}
-                                                    onClick={() => onCellClick(block.shift.id, postId)}
+                                                    $dropTarget={dropId === id}
+                                                    onClick={() => clickable && onCellClick(block.shift.id, postId)}
+                                                    onKeyDown={(e) => { if (clickable && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onCellClick(block.shift.id, postId); } }}
+                                                    onDragOver={canDrag ? (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dropId !== id) setDropId(id); } : undefined}
+                                                    onDragLeave={canDrag ? () => setDropId((cur) => (cur === id ? null : cur)) : undefined}
+                                                    onDrop={canDrag ? (e) => {
+                                                        e.preventDefault();
+                                                        setDropId(null);
+                                                        const designationId = e.dataTransfer.getData('text/designation-id');
+                                                        if (designationId) onMovePerson?.(designationId, block.shift.id, postId);
+                                                    } : undefined}
                                                     aria-label={`${label.name}, ${day.label}, ${block.shift.name}: ${people.length} pessoa(s)${clickable ? (canManage ? '. Clique para ver ou escalar.' : '. Clique para ver.') : ''}`}
                                                 >
                                                     <span className="count">
@@ -354,7 +378,14 @@ export function CoverageMatrix({ schedule, canManage, onCellClick }: CoverageMat
                                                         {canManage && postId !== null && people.length < (label.cap ?? 1) && <Plus size={12} />}
                                                     </span>
                                                     {people.map((p) => (
-                                                        <span key={p.designationId} className={`name${p.status === 'PENDING' ? ' pending' : ''}`}>
+                                                        <span
+                                                            key={p.designationId}
+                                                            className={`name${p.status === 'PENDING' ? ' pending' : ''}`}
+                                                            draggable={canDrag}
+                                                            onDragStart={canDrag ? (e) => { e.dataTransfer.setData('text/designation-id', p.designationId); e.dataTransfer.effectAllowed = 'move'; } : undefined}
+                                                            onDragEnd={() => setDropId(null)}
+                                                            title={canDrag ? 'Arraste para outro posto ou turno' : undefined}
+                                                        >
                                                             {p.name}
                                                             {p.status === 'PENDING' ? ' *' : ''}
                                                         </span>

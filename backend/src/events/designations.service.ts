@@ -24,7 +24,8 @@ import { CreateDesignationDto } from './dto/create-designation.dto';
 import { CreateBulkDesignationDto } from './dto/create-bulk-designation.dto';
 import { UpdateDesignationDto } from './dto/update-designation.dto';
 import { CertificateStatus, DesignationStatus, Prisma, StaffStatus } from '@prisma/client';
-import { formatAppDateTime } from '../common/datetime';
+import { APP_TIME_ZONE, formatAppDateTime } from '../common/datetime';
+import { CopyDayDto } from './dto/copy-day.dto';
 import { findConflictingDesignation, windowsOverlap } from './designation-conflicts.util';
 import { assertQualifiedForShift } from './qualification-validity.util';
 import { computeAvailability, type AvailabilityMap } from './designation-availability.util';
@@ -193,6 +194,84 @@ export class DesignationsService {
         );
 
         return designations;
+    }
+
+    /**
+     * Copia a escala de um dia para outro. Os turnos são casados por nome + horário (Manhã 08–12 do
+     * dia 1 → Manhã 08–12 do dia 2). Cada cópia nasce pendente (a pessoa confirma de novo) e passa
+     * pelas mesmas regras de conflito/certificado; quem não puder ser escalado é pulado e reportado.
+     */
+    async copyDay(eventId: string, organizationId: string, dto: CopyDayDto) {
+        const event = await this.eventsService.findOne(eventId, organizationId);
+        if (!event.operation) {
+            throw new NotFoundException('Este evento não é uma assembleia ou congresso.');
+        }
+        if (dto.fromDay === dto.toDay) {
+            throw new BadRequestException('Escolha dois dias diferentes.');
+        }
+        const operationId = event.operation.id;
+
+        const dayOf = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: APP_TIME_ZONE });
+        const clock = (d: Date) => d.toLocaleTimeString('en-GB', { timeZone: APP_TIME_ZONE, hour: '2-digit', minute: '2-digit', hour12: false });
+        const keyOf = (s: { name: string; start: Date; end: Date }) => `${s.name.trim().toLowerCase()}|${clock(s.start)}|${clock(s.end)}`;
+
+        const allShifts = await this.prisma.eventShift.findMany({ where: { eventOperationId: operationId }, orderBy: { start: 'asc' } });
+        const fromShifts = allShifts.filter((s) => dayOf(s.start) === dto.fromDay);
+        const toByKey = new Map(allShifts.filter((s) => dayOf(s.start) === dto.toDay).map((s) => [keyOf(s), s]));
+        if (fromShifts.length === 0) throw new BadRequestException('O dia de origem não tem turnos.');
+        if (toByKey.size === 0) throw new BadRequestException('O dia de destino não tem turnos. Crie os turnos dele primeiro.');
+
+        const source = await this.prisma.designation.findMany({
+            where: { eventOperationId: operationId, shiftId: { in: fromShifts.map((s) => s.id) }, status: { not: DesignationStatus.DECLINED } },
+            include: designationInclude,
+            orderBy: { createdAt: 'asc' },
+        });
+
+        const created: Prisma.DesignationGetPayload<{ include: typeof designationInclude }>[] = [];
+        const skipped: { name: string; reason: string }[] = [];
+        let unmatched = 0;
+
+        for (const item of source) {
+            const from = fromShifts.find((s) => s.id === item.shiftId)!;
+            const target = toByKey.get(keyOf(from));
+            if (!target) { unmatched += 1; continue; }
+            try {
+                const staffMember = await this.validateStaffAvailability(item.staffMemberId, organizationId, target.start, target.end);
+                await this.assertQualified(staffMember, target);
+                created.push(
+                    await this.prisma.designation.create({
+                        data: {
+                            eventOperationId: operationId,
+                            staffMemberId: item.staffMemberId,
+                            role: item.role,
+                            shiftId: target.id,
+                            shiftStart: target.start,
+                            shiftEnd: target.end,
+                            postId: item.postId,
+                        },
+                        include: designationInclude,
+                    }),
+                );
+            } catch (error) {
+                skipped.push({ name: item.staffMember.user.name, reason: error instanceof Error ? error.message : 'Não foi possível escalar.' });
+            }
+        }
+
+        const users = new Map(created.map((d) => [d.staffMember.user.id, d.staffMember.user]));
+        await Promise.all(
+            [...users.values()].map((user) =>
+                this.notificationsService.create({
+                    userId: user.id,
+                    organizationId,
+                    type: 'DESIGNATION_ASSIGNED',
+                    title: 'Nova designação',
+                    message: `Você foi escalado(a) no evento "${event.title}".`,
+                    link: `/events/${eventId}`,
+                }),
+            ),
+        );
+
+        return { created: created.length, skipped, unmatchedShifts: unmatched };
     }
 
     /** Fire-and-forget: TransactionalEmailService já captura e loga qualquer falha de envio. */
