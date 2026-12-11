@@ -91,6 +91,8 @@ export default function EventDetail() {
     const { user } = useAuth();
     const canManageEvent = hasPermission(user, 'events:manage');
     const [editOpen, setEditOpen] = useState(false);
+    // Aba controlada: a Escala precisa mandar o usuário para o Mapa (cadastro de postos).
+    const [tab, setTab] = useState<string | null>(null);
     const tabsRef = useScrollFade<HTMLDivElement>();
 
     const { data: event } = useQuery({ queryKey: ['events', eventId], queryFn: () => eventsApi.get(eventId) });
@@ -178,7 +180,7 @@ export default function EventDetail() {
         >
             {canManageEvent && <EditEventModal event={event} open={editOpen} onOpenChange={setEditOpen} />}
 
-            <Tabs.Root defaultValue={isOperation ? 'designations' : 'meeting'}>
+            <Tabs.Root value={tab ?? (isOperation ? 'designations' : 'meeting')} onValueChange={setTab}>
                 <TabsList ref={tabsRef}>
                     {isOperation ? (
                         <>
@@ -197,7 +199,7 @@ export default function EventDetail() {
 
                 {isOperation && (
                     <>
-                        <Tabs.Content value="designations"><ScheduleTab eventId={eventId} /></Tabs.Content>
+                        <Tabs.Content value="designations"><ScheduleTab eventId={eventId} onGoToTab={setTab} /></Tabs.Content>
                         <Tabs.Content value="occurrences"><OccurrencesTab eventId={eventId} /></Tabs.Content>
                         <Tabs.Content value="map"><MapTab eventId={eventId} canManage={canManageEvent} /></Tabs.Content>
                     </>

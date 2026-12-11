@@ -107,13 +107,13 @@ Cada posto pertence a **uma só planta**. Se um mesmo local precisa aparecer em 
 
 ## Passo 4 — Escalar as pessoas
 
-1. Aba **Escala** → **Nova designação**.
+1. Aba **Escala** → **Escalar pessoas**.
 2. Marque as **pessoas** (use **Selecionar todos** ou **Limpar** para agilizar). Só aparecem pessoas **ativas** em Equipe. Se a equipe tem categorias, use o filtro acima da lista para ver só uma delas (ex.: só os Brigadistas) e **Selecionar a categoria** para marcar todos de uma vez.
 3. Em **Função no evento**, escreva a função (ex.: Brigadista, Bombeiro Civil, Coordenador). Se a pessoa tem categoria, o campo já vem sugerido com ela; você pode alterar.
 4. Marque os **turnos** em que elas atuam. Pode marcar vários, inclusive todos os de um dia.
 5. Escolha o **posto** (opcional).
 6. Com **2 ou mais pessoas** selecionadas, aparece a opção **Tratar como equipe (dupla/trio)**. Ela agrupa essas pessoas sob um mesmo rótulo (ex.: "Dupla 1"). O nome é opcional; se deixar em branco, o sistema numera sozinho.
-7. Confira o resumo no rodapé ("**3 pessoa(s) × 2 turno(s) = 6 designação(ões)**") e clique em **Escalar**.
+7. Confira o resumo no rodapé ("**3 pessoa(s) × 2 turno(s) = 6 escala(s)**") e clique em **Escalar**.
 
 Quem trabalha de manhã num dia, o dia todo em outro e só à tarde no terceiro simplesmente recebe turnos diferentes em cada dia. Basta repetir o passo 4 com outra combinação.
 

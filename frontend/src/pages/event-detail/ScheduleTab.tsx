@@ -1,67 +1,66 @@
 // frontend/src/pages/event-detail/ScheduleTab.tsx
 //
-// Aba "Escala" (assembleia/congresso). Duas visões dos mesmos dados: LISTA (quem está onde, com
-// status e ações) e COBERTURA (matriz postos × turnos, mostra buracos e excessos). Escalar é por
-// turno: uma pessoa pode ser marcada em vários turnos de uma vez (manhã de um dia, dia todo em
-// outro...). Texto e impressão saem do mesmo modelo do mapa (utils/schedule.ts).
+// Aba "Escala" (assembleia/congresso). Duas visões dos mesmos dados: LISTA (quem está onde, agrupável,
+// com ações em lote) e COBERTURA (matriz postos × turnos, mostra buracos e excessos; clicar numa
+// célula com gente abre o painel dela). Escalar é por turno: uma pessoa pode ser marcada em vários
+// turnos de uma vez; o seletor já mostra quem está indisponível. Texto e impressão saem do mesmo
+// modelo do mapa (utils/schedule.ts).
 
 import { useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { useForm } from 'react-hook-form';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Pencil, Trash2, Copy, Printer, Clock, Share2, ChevronDown, User } from 'lucide-react';
+import { Plus, Copy, Printer, Clock, Share2, ChevronDown, User } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
-import { ActionMenu, MoreButton } from '@/components/ui/ActionMenu';
+import { ActionMenu } from '@/components/ui/ActionMenu';
 import { Segmented } from '@/components/ui/Segmented';
-import { PillSelect } from '@/components/ui/PillSelect';
 import { Modal } from '@/components/ui/Modal';
 import { Field, Label, Input, Select, Form, FormActions, HelpText } from '@/components/ui/FormField';
-import { Table, TableWrapper, Thead, Tr, Th, Td, EmptyState, Badge } from '@/components/ui/Table';
-import { designationsApi, type Designation, type DesignationStatus } from '@/services/events';
+import { EmptyState } from '@/components/ui/Table';
+import { designationsApi, type Designation, type DesignationStatus, type EventPost } from '@/services/events';
 import { staffApi } from '@/services/staff';
-import { toast } from '@/utils/toast';
+import { toast, hotToast } from '@/utils/toast';
 import { apiErrorMessage } from '@/utils/apiError';
 import { useAuth } from '@/contexts/AuthContext';
 import { hasPermission } from '@/utils/permissions';
-import { buildSchedule, filterSchedule, shiftRange, shiftTitle, dayKeyOf, shortDayLabel, type Schedule } from '@/utils/schedule';
-import { ScrollX } from '@/pages/course-detail/styles';
+import { buildSchedule, filterSchedule, listPeople, shiftRange, shiftTitle, dayKeyOf, shortDayLabel, type Schedule } from '@/utils/schedule';
 import { useEventSchedule } from './useEventSchedule';
 import { CoverageMatrix } from './CoverageMatrix';
 import { ExportModal } from './ExportModal';
 import { ShiftPicker } from './ShiftPicker';
 import { ShiftsManager } from './ShiftsManager';
 import { PrintPortal } from './PrintPortal';
+import { SetupChecklist, ScheduleSummary, type ScheduleStats } from './ScheduleOverview';
+import { PersonPicker, blockOf } from './PersonPicker';
+import { CellPanel } from './CellPanel';
+import { ScheduleList, type GroupBy } from './ScheduleList';
 
-const STATUS_LABEL: Record<DesignationStatus, string> = { PENDING: 'Pendente', CONFIRMED: 'Confirmada', DECLINED: 'Recusada' };
-const STATUS_TONE: Record<DesignationStatus, 'warning' | 'success' | 'danger'> = { PENDING: 'warning', CONFIRMED: 'success', DECLINED: 'danger' };
-
-const CheckList = styled.div`
-    max-height: 200px;
-    overflow-y: auto;
-    border: 1px solid ${({ theme }) => theme.colors.borderLight};
-    border-radius: ${({ theme }) => theme.radii.sm};
-    padding: 0.5rem 0.75rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-    font-size: 0.8125rem;
+const Sub = styled.span`
+    font-size: 0.75rem;
+    color: ${({ theme }) => theme.colors.textMuted};
 `;
 
-const CheckListHeader = styled.div`
+const Notice = styled.div`
     display: flex;
-    justify-content: space-between;
     align-items: center;
-    margin-bottom: 0.35rem;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    padding: 0.6rem 0.8rem;
+    margin-bottom: 0.75rem;
+    background: ${({ theme }) => theme.colors.warningLight};
+    border-radius: ${({ theme }) => theme.radii.sm};
+    font-size: 0.8125rem;
+    color: ${({ theme }) => theme.colors.warningDark};
+`;
 
-    button {
-        background: none;
-        border: none;
-        color: ${({ theme }) => theme.colors.primary};
-        font-size: 0.75rem;
-        font-weight: 600;
-        cursor: pointer;
-        padding: 0;
-    }
+const LinkButton = styled.button`
+    background: none;
+    border: none;
+    padding: 0;
+    font: inherit;
+    font-weight: 600;
+    color: ${({ theme }) => theme.colors.primary};
+    cursor: pointer;
 `;
 
 const Toolbar = styled.div`
@@ -71,6 +70,17 @@ const Toolbar = styled.div`
     flex-wrap: wrap;
     gap: 0.5rem 1rem;
     margin-bottom: 0.75rem;
+`;
+
+const UndoButton = styled.button`
+    margin-left: 0.6rem;
+    background: none;
+    border: none;
+    padding: 0;
+    font: inherit;
+    font-weight: 700;
+    color: #1971c2;
+    cursor: pointer;
 `;
 
 const PrintDoc = styled.div`
@@ -154,7 +164,18 @@ interface EditFormData {
     postId: string;
 }
 
-export function ScheduleTab({ eventId }: { eventId: string }) {
+type CreateVars = { data: CreateFormData; keepOpen: boolean };
+
+/** Rótulo do posto no seletor: ocupação no turno mais cheio dos marcados (ou a quantidade necessária, sem turno). */
+function postOptionLabel(post: EventPost, planName: string | null, occupancy: (postId: string, shiftIds: string[]) => number, shiftIds: string[]): string {
+    const where = planName ? ` · ${planName}` : '';
+    if (post.capacity == null) return `${post.name}${where}`;
+    if (shiftIds.length === 0) return `${post.name}${where} — precisa de ${post.capacity}`;
+    const used = occupancy(post.id, shiftIds);
+    return `${post.name}${where} — ${used}/${post.capacity}${used >= post.capacity ? ' (completo)' : ` (faltam ${post.capacity - used})`}`;
+}
+
+export function ScheduleTab({ eventId, onGoToTab }: { eventId: string; /** Troca a aba da página (ex.: 'map' para cadastrar os postos). */ onGoToTab?: (tab: string) => void }) {
     const queryClient = useQueryClient();
     const { user } = useAuth();
     // Criar/editar escala exige `events:manage`; quem só vê o evento vê a escala em leitura.
@@ -164,19 +185,18 @@ export function ScheduleTab({ eventId }: { eventId: string }) {
     /** Nome da planta do posto — só quando o evento tem mais de uma. */
     const planNameOf = (post: { floorPlanId: string | null } | null) => (schedule.plans.length > 1 && post ? (schedule.plans.find((p) => p.id === post.floorPlanId)?.name ?? null) : null);
     const { data: staff } = useQuery({ queryKey: ['staff'], queryFn: () => staffApi.list(), enabled: canManage });
-    const activeStaff = (staff ?? []).filter((s) => s.status === 'ACTIVE');
-    /** Categorias que de fato existem entre as pessoas ativas — o filtro só aparece quando ajuda. */
-    const staffCategories = useMemo(() => {
-        const byId = new Map<string, string>();
-        activeStaff.forEach((s) => { if (s.category) byId.set(s.category.id, s.category.name); });
-        return [...byId.entries()].sort((a, b) => a[1].localeCompare(b[1], 'pt-BR'));
-    }, [activeStaff]);
+    const activeStaff = useMemo(() => (staff ?? []).filter((s) => s.status === 'ACTIVE'), [staff]);
 
-    const [view, setView] = useState<'list' | 'coverage'>('list');
+    // Com turnos e postos prontos a matriz de cobertura é a visão mais útil; antes disso, a lista.
+    const [viewChoice, setViewChoice] = useState<'list' | 'coverage' | null>(null);
+    const view = viewChoice ?? (shifts.length > 0 && posts.length > 0 ? 'coverage' : 'list');
+    const setView = setViewChoice;
     const [dayFilter, setDayFilter] = useState('all');
     const [statusFilter, setStatusFilter] = useState<'all' | DesignationStatus>('all');
+    const [groupBy, setGroupBy] = useState<GroupBy>('none');
     const [createOpen, setCreateOpen] = useState(false);
     const [editing, setEditing] = useState<Designation | null>(null);
+    const [cell, setCell] = useState<{ shiftId: string; postId: string | null } | null>(null);
     const [shiftsOpen, setShiftsOpen] = useState(false);
     const [exportOpen, setExportOpen] = useState(false);
     const [exportMode, setExportMode] = useState<'group' | 'person'>('group');
@@ -184,32 +204,53 @@ export function ScheduleTab({ eventId }: { eventId: string }) {
     const [selectedStaffIds, setSelectedStaffIds] = useState<string[]>([]);
     const [selectedShiftIds, setSelectedShiftIds] = useState<string[]>([]);
     const [asTeam, setAsTeam] = useState(false);
-    const [categoryFilter, setCategoryFilter] = useState('');
+    /** Muda a cada abertura do formulário para o seletor de pessoas recomeçar sem busca/filtro. */
+    const [pickerKey, setPickerKey] = useState(0);
 
     const { register, handleSubmit, reset, getValues, setValue } = useForm<CreateFormData>();
     const editForm = useForm<EditFormData>();
+    const editShiftId = editForm.watch('shiftId');
 
     const invalidate = () => {
         queryClient.invalidateQueries({ queryKey: ['events', eventId, 'designations'] });
         queryClient.invalidateQueries({ queryKey: ['events', eventId] });
     };
 
+    // Quem não pode ser escalado nos turnos marcados (conflito/certificado) — consultado ao marcar turnos.
+    const shiftKey = [...selectedShiftIds].sort().join(',');
+    const { data: availability, isFetching: checkingAvailability } = useQuery({
+        queryKey: ['events', eventId, 'availability', shiftKey],
+        queryFn: () => designationsApi.availability(eventId, selectedShiftIds),
+        enabled: canManage && createOpen && selectedShiftIds.length > 0,
+        staleTime: 0,
+    });
+    const blockedSelected = selectedStaffIds.filter((id) => blockOf(availability, id, selectedShiftIds)).length;
+    /** O que de fato será enviado: o servidor recusa o lote inteiro se houver alguém bloqueado. */
+    const effectiveStaffIds = selectedStaffIds.filter((id) => !blockOf(availability, id, selectedShiftIds));
+
     const createMutation = useMutation({
-        mutationFn: (input: CreateFormData) =>
+        mutationFn: ({ data: input }: CreateVars) =>
             designationsApi.createBulk(eventId, {
-                staffMemberIds: selectedStaffIds,
+                staffMemberIds: effectiveStaffIds,
                 role: input.role,
                 shiftIds: selectedShiftIds,
                 postId: input.postId || undefined,
-                asTeam: asTeam && selectedStaffIds.length >= 2,
+                asTeam: asTeam && effectiveStaffIds.length >= 2,
                 teamName: input.teamName || undefined,
             }),
-        onSuccess: (created) => {
-            toast.success(created.length > 1 ? `${created.length} designações criadas.` : 'Designação criada.');
+        onSuccess: (created, { keepOpen }) => {
+            toast.success(created.length > 1 ? `${created.length} escalas criadas.` : 'Escala criada.');
             invalidate();
-            setCreateOpen(false);
+            if (keepOpen) {
+                // Mantém turnos, posto e função: só recomeça a escolha das pessoas.
+                setSelectedStaffIds([]);
+                setAsTeam(false);
+                setValue('teamName', '');
+            } else {
+                setCreateOpen(false);
+            }
         },
-        onError: (error: unknown) => toast.error(apiErrorMessage(error, 'Não foi possível criar a designação.')),
+        onError: (error: unknown) => toast.error(apiErrorMessage(error, 'Não foi possível escalar.')),
     });
 
     const statusMutation = useMutation({
@@ -218,11 +259,57 @@ export function ScheduleTab({ eventId }: { eventId: string }) {
         onError: (error: unknown) => toast.error(apiErrorMessage(error, 'Não foi possível atualizar.')),
     });
 
-    const removeMutation = useMutation({
-        mutationFn: (designationId: string) => designationsApi.remove(eventId, designationId),
-        onSuccess: () => { toast.success('Designação removida.'); invalidate(); },
-        onError: (error: unknown) => toast.error(apiErrorMessage(error, 'Não foi possível remover a designação.')),
+    const statusManyMutation = useMutation({
+        mutationFn: ({ items, status }: { items: Designation[]; status: DesignationStatus }) => Promise.all(items.map((d) => designationsApi.updateStatus(eventId, d.id, status))),
+        onSuccess: (_r, { items }) => { toast.success(`${items.length} escala(s) atualizada(s).`); invalidate(); },
+        onError: (error: unknown) => { toast.error(apiErrorMessage(error, 'Não foi possível atualizar todas as escalas.')); invalidate(); },
     });
+
+    /** Recria o que foi removido (a dupla/trio não volta; a pessoa é avisada de novo). */
+    const restoreMutation = useMutation({
+        mutationFn: async (items: Designation[]) => {
+            const results = await Promise.allSettled(
+                items.map(async (d) => {
+                    if (!d.shiftId) throw new Error('sem turno');
+                    const created = await designationsApi.create(eventId, { staffMemberId: d.staffMember.id, role: d.role, shiftId: d.shiftId, postId: d.post?.id });
+                    if (d.status !== 'PENDING') await designationsApi.updateStatus(eventId, created.id, d.status);
+                }),
+            );
+            return results.filter((r) => r.status === 'rejected').length;
+        },
+        onSuccess: (failed, items) => {
+            invalidate();
+            if (failed > 0) toast.warning(`${items.length - failed} escala(s) restaurada(s); ${failed} não puderam voltar (horário já ocupado?).`);
+            else toast.success('Escala restaurada.');
+        },
+        onError: (error: unknown) => toast.error(apiErrorMessage(error, 'Não foi possível desfazer.')),
+    });
+
+    const removeMutation = useMutation({
+        mutationFn: async (items: Designation[]) => {
+            await Promise.all(items.map((d) => designationsApi.remove(eventId, d.id)));
+            return items;
+        },
+        onSuccess: (items) => {
+            invalidate();
+            hotToast(
+                (t) => (
+                    <span>
+                        {items.length === 1 ? `Escala de ${items[0].staffMember.user.name} removida.` : `${items.length} escalas removidas.`}
+                        <UndoButton type="button" onClick={() => { hotToast.dismiss(t.id); restoreMutation.mutate(items); }}>Desfazer</UndoButton>
+                    </span>
+                ),
+                { duration: 8000 },
+            );
+        },
+        onError: (error: unknown) => { toast.error(apiErrorMessage(error, 'Não foi possível remover a escala.')); invalidate(); },
+    });
+
+    /** Uma escala remove na hora (com "Desfazer"); várias pedem confirmação antes. */
+    const requestRemove = (items: Designation[]) => {
+        if (items.length > 1 && !window.confirm(`Remover ${items.length} escalas?`)) return;
+        removeMutation.mutate(items);
+    };
 
     const updateMutation = useMutation({
         mutationFn: (input: EditFormData) =>
@@ -233,8 +320,8 @@ export function ScheduleTab({ eventId }: { eventId: string }) {
                 // `null` tira a pessoa do posto (antes, esvaziar o campo mantinha o posto antigo).
                 postId: input.postId || null,
             }),
-        onSuccess: () => { toast.success('Designação atualizada.'); invalidate(); setEditing(null); },
-        onError: (error: unknown) => toast.error(apiErrorMessage(error, 'Não foi possível atualizar a designação.')),
+        onSuccess: () => { toast.success('Escala atualizada.'); invalidate(); setEditing(null); },
+        onError: (error: unknown) => toast.error(apiErrorMessage(error, 'Não foi possível atualizar a escala.')),
     });
 
     /** Abre o modal de escalar; a matriz já entrega turno e posto preenchidos. */
@@ -243,11 +330,9 @@ export function ScheduleTab({ eventId }: { eventId: string }) {
         setSelectedStaffIds([]);
         setSelectedShiftIds(prefill?.shiftId ? [prefill.shiftId] : []);
         setAsTeam(false);
-        setCategoryFilter('');
+        setPickerKey((k) => k + 1);
         setCreateOpen(true);
     };
-
-    const visibleStaff = categoryFilter ? activeStaff.filter((s) => s.category?.id === categoryFilter) : activeStaff;
 
     /** Marca/desmarca uma pessoa. Com a função ainda em branco, sugere a categoria dela (editável). */
     const toggleStaff = (staffMemberId: string) => {
@@ -259,17 +344,24 @@ export function ScheduleTab({ eventId }: { eventId: string }) {
 
     const openEdit = (d: Designation) => {
         editForm.reset({ staffMemberId: d.staffMember.id, role: d.role, shiftId: d.shiftId ?? '', postId: d.post?.id ?? '' });
+        setCell(null);
         setEditing(d);
     };
 
     const shiftById = useMemo(() => new Map(shifts.map((s) => [s.id, s])), [shifts]);
     /** Dia (ex.: "sáb 26/09") e turno ("Manhã 08:00–12:00") para as duas linhas da coluna Turno. */
-    const shiftParts = (d: Designation) => {
+    const shiftParts = useMemo(() => (d: Designation) => {
         const shift = d.shiftId ? shiftById.get(d.shiftId) : undefined;
         return shift
             ? { day: shortDayLabel(dayKeyOf(shift.start)), title: shiftTitle(shift.name, shiftRange(shift)) }
             : { day: d.shiftStart.slice(0, 10).split('-').reverse().join('/'), title: '(sem turno)' };
-    };
+    }, [shiftById]);
+
+    /** Quantas pessoas (sem recusadas) o posto tem no turno mais cheio dentre `shiftIds`. */
+    const occupancy = (postId: string, shiftIds: string[]) =>
+        Math.max(0, ...shiftIds.map((id) => schedule.days.flatMap((d) => d.shifts).find((b) => b.shift.id === id)?.slots.find((s) => s.post?.id === postId)?.people.length ?? 0));
+    const postOptions = (shiftIds: string[]) =>
+        posts.map((p) => <option key={p.id} value={p.id}>{postOptionLabel(p, planNameOf(p), occupancy, shiftIds)}</option>);
 
     const listed = useMemo(() => {
         const startOf = (d: Designation) => +new Date(d.shift?.start ?? d.shiftStart);
@@ -286,17 +378,41 @@ export function ScheduleTab({ eventId }: { eventId: string }) {
     }, [designations]);
 
     const hasDesignations = designations.length > 0;
+    const stats: ScheduleStats = useMemo(() => {
+        const slots = schedule.days.flatMap((d) => d.shifts.flatMap((b) => b.slots)).filter((slot) => slot.post);
+        return {
+            people: listPeople(schedule).length,
+            pending: counts.PENDING,
+            openSlots: slots.reduce((sum, slot) => sum + Math.max(0, (slot.capacity ?? (slot.people.length === 0 ? 1 : 0)) - slot.people.length), 0),
+            emptySlots: slots.filter((slot) => slot.state === 'empty').length,
+        };
+    }, [schedule, counts.PENDING]);
+    const showPending = () => { setViewChoice('list'); setStatusFilter('PENDING'); setDayFilter('all'); };
     const printSchedule: Schedule | null = useMemo(
         () => (printIds ? filterSchedule(buildSchedule({ shifts, posts, designations }), new Set(printIds)) : null),
         [printIds, shifts, posts, designations],
     );
+
+    // Painel da célula da matriz.
+    const cellBlock = cell ? schedule.days.flatMap((d) => d.shifts).find((b) => b.shift.id === cell.shiftId) : undefined;
+    const cellSlot = cell ? cellBlock?.slots.find((s) => (s.post?.id ?? null) === cell.postId) : undefined;
+    const cellDesignations = cell ? designations.filter((d) => d.shiftId === cell.shiftId && (d.post?.id ?? null) === cell.postId) : [];
+    const cellTitle = cellBlock ? `${cellSlot?.post?.name ?? 'Sem posto'} · ${shortDayLabel(dayKeyOf(cellBlock.shift.start))} ${cellBlock.title}` : 'Escala';
+    const onCellClick = (shiftId: string, postId: string | null) => {
+        const hasPeople = designations.some((d) => d.shiftId === shiftId && (d.post?.id ?? null) === postId);
+        if (hasPeople || !canManage || postId === null) setCell({ shiftId, postId });
+        else openCreate({ shiftId, postId });
+    };
+
+    const submitCreate = (keepOpen: boolean) => handleSubmit((data) => createMutation.mutate({ data, keepOpen }))();
+    const canSubmit = effectiveStaffIds.length > 0 && selectedShiftIds.length > 0 && !createMutation.isPending;
 
     return (
         <>
             <Toolbar>
                 <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
                     {canManage && (
-                        <Button onClick={() => openCreate()}><Plus size={16} /> Nova designação</Button>
+                        <Button onClick={() => openCreate()}><Plus size={16} /> Escalar pessoas</Button>
                     )}
                     <Segmented
                         ariaLabel="Visão da escala"
@@ -321,20 +437,31 @@ export function ScheduleTab({ eventId }: { eventId: string }) {
                 </div>
             </Toolbar>
 
-            {shifts.length === 0 && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', padding: '0.6rem 0.8rem', marginBottom: '0.75rem', background: '#fff4e6', borderRadius: 8, fontSize: '0.8125rem', color: '#d9480f' }}>
-                    <span>Este evento ainda não tem turnos.{canManage ? ' Crie os turnos (ex.: Manhã e Tarde de cada dia) para poder escalar as pessoas.' : ''}</span>
-                    {canManage && <Button $variant="secondary" onClick={() => setShiftsOpen(true)}>Criar turnos</Button>}
-                </div>
+            {canManage ? (
+                <SetupChecklist
+                    steps={[
+                        { title: '1. Criar os turnos', description: 'Ex.: Manhã e Tarde de cada dia do evento.', done: shifts.length > 0, actionLabel: 'Criar turnos', onAction: () => setShiftsOpen(true) },
+                        { title: '2. Cadastrar os postos', description: 'Os locais que precisam de gente (Portão, Palco…), na aba Mapa.', done: posts.length > 0, actionLabel: 'Ir para o Mapa', onAction: () => onGoToTab?.('map') },
+                        { title: '3. Escalar as pessoas', description: 'Escolha quem trabalha em cada posto e turno.', done: hasDesignations, actionLabel: 'Escalar pessoas', onAction: () => openCreate() },
+                    ]}
+                />
+            ) : (
+                shifts.length === 0 && <Notice>Este evento ainda não tem turnos.</Notice>
+            )}
+
+            {shifts.length > 0 && (
+                <ScheduleSummary stats={stats} onShowPending={showPending} onShowHoles={() => setView('coverage')} />
             )}
 
             {view === 'coverage' ? (
                 schedule.days.length === 0 ? (
                     <EmptyState>Crie os turnos do evento para ver a cobertura dos postos.</EmptyState>
                 ) : posts.length === 0 && !hasDesignations ? (
-                    <EmptyState>Cadastre os postos na aba Mapa para ver a cobertura.</EmptyState>
+                    <EmptyState>
+                        Cadastre os postos para ver a cobertura.&nbsp;<LinkButton type="button" onClick={() => onGoToTab?.('map')}>Ir para o Mapa</LinkButton>
+                    </EmptyState>
                 ) : (
-                    <CoverageMatrix schedule={schedule} canManage={canManage && shifts.length > 0} onCellClick={(shiftId, postId) => openCreate({ shiftId, postId })} />
+                    <CoverageMatrix schedule={schedule} canManage={canManage && shifts.length > 0} onCellClick={onCellClick} />
                 )
             ) : (
                 <>
@@ -353,122 +480,52 @@ export function ScheduleTab({ eventId }: { eventId: string }) {
                                 <option value="CONFIRMED">Confirmadas ({counts.CONFIRMED})</option>
                                 <option value="DECLINED">Recusadas ({counts.DECLINED})</option>
                             </Select>
+                            <Select aria-label="Agrupar a lista" value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupBy)} style={{ width: 'auto', padding: '0.4rem 0.6rem', fontSize: '0.8125rem' }}>
+                                <option value="none">Sem agrupamento</option>
+                                <option value="shift">Agrupar por turno</option>
+                                <option value="post">Agrupar por posto</option>
+                            </Select>
                         </div>
                     )}
-                    <TableWrapper>
-                        <ScrollX>
-                            <Table>
-                                <Thead>
-                                    <tr>
-                                        <Th>Turno</Th>
-                                        <Th>Posto</Th>
-                                        <Th>Pessoa</Th>
-                                        <Th>Equipe</Th>
-                                        <Th>Situação</Th>
-                                        {canManage && <Th style={{ width: 1 }} aria-label="Ações"></Th>}
-                                    </tr>
-                                </Thead>
-                                <tbody>
-                                    {listed.map((d) => {
-                                        const parts = shiftParts(d);
-                                        return (
-                                            <Tr key={d.id} style={d.status === 'DECLINED' ? { opacity: 0.6 } : undefined}>
-                                                <Td style={{ whiteSpace: 'nowrap' }}>
-                                                    <strong>{parts.day}</strong>
-                                                    <div style={{ fontSize: '0.75rem', color: '#6c757d' }}>{parts.title}</div>
-                                                </Td>
-                                                <Td>{d.post?.name ?? '—'}{planNameOf(d.post) && <div style={{ fontSize: '0.75rem', color: '#6c757d' }}>{planNameOf(d.post)}</div>}</Td>
-                                                <Td>
-                                                    <strong>{d.staffMember.user.name}</strong>
-                                                    <div style={{ fontSize: '0.75rem', color: '#6c757d' }}>{d.role}</div>
-                                                </Td>
-                                                <Td style={{ whiteSpace: 'nowrap' }}>{d.team ? <Badge $tone="info">{d.team.name}</Badge> : '—'}</Td>
-                                                <Td style={{ whiteSpace: 'nowrap' }}>
-                                                    {/* updateStatus só deixa quem tem events:manage OU é o próprio staff alterar. */}
-                                                    {canManage || d.staffMember.user.id === user?.id ? (
-                                                        <PillSelect
-                                                            $tone={STATUS_TONE[d.status]}
-                                                            aria-label={`Situação de ${d.staffMember.user.name}`}
-                                                            value={d.status}
-                                                            onChange={(e) => statusMutation.mutate({ designationId: d.id, status: e.target.value as DesignationStatus })}
-                                                        >
-                                                            <option value="PENDING">Pendente</option>
-                                                            <option value="CONFIRMED">Confirmada</option>
-                                                            <option value="DECLINED">Recusada</option>
-                                                        </PillSelect>
-                                                    ) : (
-                                                        <Badge $tone={STATUS_TONE[d.status]}>{STATUS_LABEL[d.status]}</Badge>
-                                                    )}
-                                                </Td>
-                                                {canManage && (
-                                                    <Td>
-                                                        <ActionMenu
-                                                            trigger={<MoreButton label={`Ações de ${d.staffMember.user.name}`} />}
-                                                            entries={[
-                                                                { label: 'Editar', icon: <Pencil size={14} />, onSelect: () => openEdit(d) },
-                                                                {
-                                                                    label: 'Remover',
-                                                                    icon: <Trash2 size={14} />,
-                                                                    danger: true,
-                                                                    onSelect: () => { if (window.confirm(`Remover a designação de ${d.staffMember.user.name}?`)) removeMutation.mutate(d.id); },
-                                                                },
-                                                            ]}
-                                                        />
-                                                    </Td>
-                                                )}
-                                            </Tr>
-                                        );
-                                    })}
-                                </tbody>
-                            </Table>
-                        </ScrollX>
-                        {designations.length === 0 && <EmptyState>Nenhuma designação criada ainda.</EmptyState>}
-                        {designations.length > 0 && listed.length === 0 && <EmptyState>Nenhuma designação com esse filtro.</EmptyState>}
-                    </TableWrapper>
+                    <ScheduleList
+                        designations={listed}
+                        filteredOut={designations.length > 0}
+                        groupBy={groupBy}
+                        canManage={canManage}
+                        currentUserId={user?.id}
+                        shiftParts={shiftParts}
+                        planNameOf={planNameOf}
+                        onStatus={(designationId, status) => statusMutation.mutate({ designationId, status })}
+                        onEdit={openEdit}
+                        onRemove={requestRemove}
+                        onStatusMany={(items, status) => statusManyMutation.mutate({ items, status })}
+                    />
                 </>
             )}
 
-            {/* Nova designação: pessoas × turnos */}
-            <Modal open={createOpen} onOpenChange={setCreateOpen} title="Nova designação" width="660px">
-                <Form onSubmit={handleSubmit((data) => createMutation.mutate(data))}>
-                    <Field>
-                        <CheckListHeader>
-                            <Label>Equipe ({selectedStaffIds.length} selecionado{selectedStaffIds.length === 1 ? '' : 's'})</Label>
-                            <div style={{ display: 'flex', gap: '0.75rem' }}>
-                                <button type="button" onClick={() => setSelectedStaffIds((prev) => [...new Set([...prev, ...visibleStaff.map((s) => s.id)])])}>{categoryFilter ? 'Selecionar a categoria' : 'Selecionar todos'}</button>
-                                <button type="button" onClick={() => setSelectedStaffIds([])}>Limpar</button>
-                            </div>
-                        </CheckListHeader>
-                        {staffCategories.length > 0 && (
-                            <Select aria-label="Filtrar equipe por categoria" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} style={{ width: 'auto', padding: '0.4rem 0.6rem', fontSize: '0.8125rem', marginBottom: '0.4rem' }}>
-                                <option value="">Todas as categorias</option>
-                                {staffCategories.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-                            </Select>
-                        )}
-                        <CheckList>
-                            {visibleStaff.map((s) => (
-                                <label key={s.id} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer' }}>
-                                    <input type="checkbox" checked={selectedStaffIds.includes(s.id)} onChange={() => toggleStaff(s.id)} />
-                                    {s.user.name}
-                                    {s.category && <span style={{ color: '#6c757d', fontSize: '0.75rem' }}>{s.category.name}</span>}
-                                </label>
-                            ))}
-                            {activeStaff.length === 0 && <span>Nenhuma pessoa ativa na equipe. Promova pessoas em Equipe.</span>}
-                            {activeStaff.length > 0 && visibleStaff.length === 0 && <span>Ninguém nessa categoria.</span>}
-                        </CheckList>
-                    </Field>
+            <CellPanel
+                open={!!cell}
+                onOpenChange={(open) => !open && setCell(null)}
+                title={cellTitle}
+                capacity={cellSlot?.capacity ?? null}
+                designations={cellDesignations}
+                canManage={canManage}
+                currentUserId={user?.id}
+                onStatus={(designationId, status) => statusMutation.mutate({ designationId, status })}
+                onEdit={openEdit}
+                onRemove={(d) => requestRemove([d])}
+                onAdd={() => { const target = cell; setCell(null); if (target) openCreate({ shiftId: target.shiftId, postId: target.postId }); }}
+            />
 
-                    <Field>
-                        <Label htmlFor="des-role">Função no evento</Label>
-                        <Input id="des-role" placeholder="ex: Brigadista, Bombeiro Civil, Coordenador" {...register('role', { required: true })} />
-                    </Field>
-
+            {/* Escalar: pessoas × turnos */}
+            <Modal open={createOpen} onOpenChange={setCreateOpen} title="Escalar pessoas" width="660px">
+                <Form onSubmit={(e) => { e.preventDefault(); void submitCreate(false); }}>
                     <Field>
                         <Label>Turnos ({selectedShiftIds.length} selecionado{selectedShiftIds.length === 1 ? '' : 's'})</Label>
                         {schedule.days.length === 0 ? (
                             <HelpText>
                                 O evento não tem turnos.{' '}
-                                <button type="button" style={{ background: 'none', border: 'none', color: '#007bff', cursor: 'pointer', padding: 0, fontWeight: 600 }} onClick={() => setShiftsOpen(true)}>Criar turnos</button>
+                                <LinkButton type="button" onClick={() => setShiftsOpen(true)}>Criar turnos</LinkButton>
                             </HelpText>
                         ) : (
                             <ShiftPicker days={schedule.days} value={selectedShiftIds} onChange={setSelectedShiftIds} />
@@ -476,23 +533,41 @@ export function ScheduleTab({ eventId }: { eventId: string }) {
                         <HelpText>Marque todos os turnos em que a(s) pessoa(s) atua. Turnos seguidos (manhã e tarde) podem ser marcados juntos.</HelpText>
                     </Field>
 
+                    <PersonPicker
+                        key={pickerKey}
+                        staff={activeStaff}
+                        selectedIds={selectedStaffIds}
+                        onToggle={toggleStaff}
+                        onSelectMany={(ids) => setSelectedStaffIds((prev) => [...new Set([...prev, ...ids])])}
+                        onClear={() => setSelectedStaffIds([])}
+                        shiftIds={selectedShiftIds}
+                        availability={availability}
+                        checking={checkingAvailability}
+                    />
+
+                    <Field>
+                        <Label htmlFor="des-role">Função no evento</Label>
+                        <Input id="des-role" placeholder="ex: Brigadista, Bombeiro Civil, Coordenador" {...register('role', { required: true })} />
+                    </Field>
+
                     <Field>
                         <Label htmlFor="des-post">Posto de atuação (opcional)</Label>
                         <Select id="des-post" {...register('postId')}>
                             <option value="">Sem posto definido</option>
-                            {posts.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                            {postOptions(selectedShiftIds)}
                         </Select>
+                        {selectedShiftIds.length > 1 && <HelpText>A ocupação mostrada é a do turno mais cheio entre os marcados.</HelpText>}
                     </Field>
 
-                    {selectedStaffIds.length >= 2 && (
+                    {effectiveStaffIds.length >= 2 && (
                         <>
                             <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8125rem' }}>
                                 <input type="checkbox" checked={asTeam} onChange={(e) => setAsTeam(e.target.checked)} />
-                                Tratar como equipe (dupla/trio) — agrupa essas pessoas com um rótulo em comum
+                                Tratar como dupla/trio — agrupa essas pessoas com um rótulo em comum
                             </label>
                             {asTeam && (
                                 <Field>
-                                    <Label htmlFor="des-team">Nome da equipe (opcional)</Label>
+                                    <Label htmlFor="des-team">Nome da dupla/trio (opcional)</Label>
                                     <Input id="des-team" placeholder="ex: Dupla 1 — deixe em branco pra gerar automático" {...register('teamName')} />
                                 </Field>
                             )}
@@ -500,11 +575,15 @@ export function ScheduleTab({ eventId }: { eventId: string }) {
                     )}
 
                     <FormActions>
-                        <span style={{ marginRight: 'auto', fontSize: '0.75rem', color: '#6c757d', alignSelf: 'center' }}>
-                            {selectedStaffIds.length} pessoa(s) × {selectedShiftIds.length} turno(s) = {selectedStaffIds.length * selectedShiftIds.length} designação(ões)
-                        </span>
+                        <Sub style={{ marginRight: 'auto', alignSelf: 'center' }}>
+                            {effectiveStaffIds.length} pessoa(s) × {selectedShiftIds.length} turno(s) = {effectiveStaffIds.length * selectedShiftIds.length} escala(s)
+                            {blockedSelected > 0 && ` · ${blockedSelected} indisponível(is) fora da conta`}
+                        </Sub>
                         <Button type="button" $variant="secondary" onClick={() => setCreateOpen(false)}>Cancelar</Button>
-                        <Button type="submit" disabled={selectedStaffIds.length === 0 || selectedShiftIds.length === 0 || createMutation.isPending}>
+                        <Button type="button" $variant="secondary" disabled={!canSubmit} onClick={() => void submitCreate(true)} title="Salva e mantém o formulário aberto, com os turnos, o posto e a função preenchidos">
+                            Escalar e continuar
+                        </Button>
+                        <Button type="submit" disabled={!canSubmit}>
                             {createMutation.isPending ? 'Salvando...' : 'Escalar'}
                         </Button>
                     </FormActions>
@@ -512,7 +591,7 @@ export function ScheduleTab({ eventId }: { eventId: string }) {
             </Modal>
 
             {/* Editar */}
-            <Modal open={!!editing} onOpenChange={(open) => !open && setEditing(null)} title="Editar designação" width="560px">
+            <Modal open={!!editing} onOpenChange={(open) => !open && setEditing(null)} title="Editar escala" width="560px">
                 <Form onSubmit={editForm.handleSubmit((data) => updateMutation.mutate(data))}>
                     <Field>
                         <Label htmlFor="edit-staff">Pessoa</Label>
@@ -540,7 +619,7 @@ export function ScheduleTab({ eventId }: { eventId: string }) {
                         <Label htmlFor="edit-post">Posto de atuação (opcional)</Label>
                         <Select id="edit-post" {...editForm.register('postId')}>
                             <option value="">Sem posto definido</option>
-                            {posts.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                            {postOptions(editShiftId ? [editShiftId] : [])}
                         </Select>
                     </Field>
                     <FormActions>

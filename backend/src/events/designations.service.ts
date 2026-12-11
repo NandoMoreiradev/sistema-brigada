@@ -23,10 +23,11 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { CreateDesignationDto } from './dto/create-designation.dto';
 import { CreateBulkDesignationDto } from './dto/create-bulk-designation.dto';
 import { UpdateDesignationDto } from './dto/update-designation.dto';
-import { DesignationStatus, Prisma, StaffStatus } from '@prisma/client';
+import { CertificateStatus, DesignationStatus, Prisma, StaffStatus } from '@prisma/client';
 import { formatAppDateTime } from '../common/datetime';
 import { findConflictingDesignation, windowsOverlap } from './designation-conflicts.util';
 import { assertQualifiedForShift } from './qualification-validity.util';
+import { computeAvailability, type AvailabilityMap } from './designation-availability.util';
 import { TransactionalEmailService } from '../transactional-email/transactional-email.service';
 import { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 import { userHasPermission } from '../auth/common/user-has-permission.util';
@@ -299,6 +300,61 @@ export class DesignationsService {
      */
     private assertQualified(staffMember: { userId: string; user: { name: string } }, shift: { start: Date; end: Date }) {
         return assertQualifiedForShift(this.prisma, { userId: staffMember.userId, name: staffMember.user.name }, shift);
+    }
+
+    /**
+     * Quem NÃO pode ser escalado em cada um dos turnos pedidos (conflito de horário, inclusive com
+     * outros eventos, ou certificado vencido no dia do turno). Mesmas regras do createBulk, só que
+     * devolvidas antes — para a tela bloquear a escolha em vez de falhar o lote inteiro no envio.
+     */
+    async availability(eventId: string, organizationId: string, shiftIds: string[]): Promise<AvailabilityMap> {
+        const event = await this.eventsService.findOne(eventId, organizationId);
+        if (!event.operation) {
+            throw new NotFoundException('Este evento não é uma assembleia ou congresso.');
+        }
+        const shifts = await this.requireShifts(shiftIds, event.operation.id);
+        if (shifts.length === 0) return {};
+
+        const staff = await this.prisma.staffMember.findMany({
+            where: { organizationId, status: StaffStatus.ACTIVE },
+            select: { id: true, userId: true },
+        });
+        const staffIds = staff.map((s) => s.id);
+        const userIds = [...new Set(staff.map((s) => s.userId))];
+
+        const [designations, externalCertifications, courseCertificates] = await Promise.all([
+            this.prisma.designation.findMany({
+                where: {
+                    staffMemberId: { in: staffIds },
+                    status: { not: DesignationStatus.DECLINED },
+                    OR: shifts.map((s) => ({ shiftStart: { lt: s.end }, shiftEnd: { gt: s.start } })),
+                },
+                select: { staffMemberId: true, shiftStart: true, shiftEnd: true, eventOperation: { select: { eventId: true, event: { select: { title: true } } } } },
+            }),
+            this.prisma.externalCertification.findMany({ where: { userId: { in: userIds } }, select: { userId: true, expiresAt: true } }),
+            this.prisma.certificate.findMany({
+                where: { status: { not: CertificateStatus.REVOKED }, enrollment: { studentProfile: { userId: { in: userIds } } } },
+                select: { expiresAt: true, enrollment: { select: { studentProfile: { select: { userId: true } } } } },
+            }),
+        ]);
+
+        const qualifications = new Map<string, (Date | null)[]>();
+        const addQualification = (userId: string, expiresAt: Date | null) => qualifications.set(userId, [...(qualifications.get(userId) ?? []), expiresAt]);
+        externalCertifications.forEach((c) => addQualification(c.userId, c.expiresAt));
+        courseCertificates.forEach((c) => addQualification(c.enrollment.studentProfile.userId, c.expiresAt));
+
+        return computeAvailability(
+            shifts,
+            staff.map((s) => ({ staffMemberId: s.id, userId: s.userId })),
+            designations.map((d) => ({
+                staffMemberId: d.staffMemberId,
+                start: d.shiftStart,
+                end: d.shiftEnd,
+                eventTitle: d.eventOperation.event.title,
+                sameEvent: d.eventOperation.eventId === eventId,
+            })),
+            qualifications,
+        );
     }
 
     async findAll(eventId: string, organizationId: string, user: AuthenticatedUser) {

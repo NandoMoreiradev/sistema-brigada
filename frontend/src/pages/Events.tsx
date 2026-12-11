@@ -4,9 +4,10 @@
 // reunião — decisão 2 do docs/decisoes.md). Turmas não aparecem aqui: têm
 // tela própria em Courses.tsx, já que dependem de matrícula/aulas.
 
-import { useState } from 'react';
-import { CalendarClock, Plus } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import styled from 'styled-components';
+import { CalendarClock, Plus, Search } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -15,12 +16,14 @@ import { PageLayout } from '@/components/layout/PageLayout';
 import { TrashButton } from '@/components/trash/TrashModal';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
+import { Segmented } from '@/components/ui/Segmented';
 import { Field, Label, Input, Select, Textarea, ErrorText, Form, FormActions, FieldRow } from '@/components/ui/FormField';
 import { Table, TableWrapper, Thead, Tr, Th, Td, EmptyState, Badge } from '@/components/ui/Table';
-import { eventsApi, type CreateEventInput } from '@/services/events';
+import { eventsApi, type AppEvent, type CreateEventInput } from '@/services/events';
 import { toast } from '@/utils/toast';
 import { formatAppDate } from '@/utils/datetime';
-import { KIND_LABEL, STATUS_LABEL, STATUS_TONE } from '@/utils/eventLabels';
+import { KIND_LABEL, STATUS_LABEL, STATUS_TONE, EVENT_STATUS_VALUES } from '@/utils/eventLabels';
+import type { EventStatus } from '@/types';
 import { useAuth } from '@/contexts/AuthContext';
 import { hasPermission } from '@/utils/permissions';
 
@@ -36,6 +39,71 @@ const schema = z.object({
 });
 type FormData = z.infer<typeof schema>;
 
+type Period = 'upcoming' | 'past' | 'all';
+
+const Filters = styled.div`
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin-bottom: 0.75rem;
+`;
+
+const SearchBox = styled.div`
+    position: relative;
+    flex: 1 1 220px;
+    max-width: 340px;
+
+    svg {
+        position: absolute;
+        left: 0.7rem;
+        top: 50%;
+        transform: translateY(-50%);
+        color: ${({ theme }) => theme.colors.textMuted};
+        pointer-events: none;
+    }
+
+    input {
+        padding-left: 2.1rem;
+    }
+`;
+
+const TitleLink = styled(Link)`
+    color: ${({ theme }) => theme.colors.textDark};
+    font-weight: 600;
+    text-decoration: none;
+
+    &:hover {
+        color: ${({ theme }) => theme.colors.primary};
+        text-decoration: underline;
+    }
+`;
+
+const LinkButton = styled.button`
+    background: none;
+    border: none;
+    padding: 0;
+    font: inherit;
+    font-weight: 600;
+    color: ${({ theme }) => theme.colors.primary};
+    cursor: pointer;
+`;
+
+const dayKey = (iso: string) => formatAppDate(iso, 'yyyy-MM-dd');
+
+/** "dd/MM/yyyy" ou, em evento de vários dias, "dd/MM – dd/MM/yyyy". */
+function formatPeriod(event: Pick<AppEvent, 'startDate' | 'endDate'>): string {
+    const start = formatAppDate(event.startDate, 'dd/MM/yyyy');
+    if (!event.endDate || dayKey(event.endDate) === dayKey(event.startDate)) return start;
+    const sameYear = dayKey(event.endDate).slice(0, 4) === dayKey(event.startDate).slice(0, 4);
+    return `${sameYear ? formatAppDate(event.startDate, 'dd/MM') : start} – ${formatAppDate(event.endDate, 'dd/MM/yyyy')}`;
+}
+
+/** Evento que ainda não terminou (o dia do término conta como "hoje"). */
+function isUpcoming(event: Pick<AppEvent, 'startDate' | 'endDate'>, todayKey: string): boolean {
+    return dayKey(event.endDate ?? event.startDate) >= todayKey;
+}
+
 export default function Events() {
     const [modalOpen, setModalOpen] = useState(false);
     const navigate = useNavigate();
@@ -47,7 +115,23 @@ export default function Events() {
     // via um 403 inesperado do interceptor global ao tentar salvar.
     const canManageEvents = hasPermission(user, 'events:manage');
 
-    const { data, isLoading } = useQuery({ queryKey: ['events'], queryFn: () => eventsApi.list() });
+    const [searchInput, setSearchInput] = useState('');
+    const [search, setSearch] = useState('');
+    const [kindFilter, setKindFilter] = useState<'' | AppEvent['kind']>('');
+    const [statusFilter, setStatusFilter] = useState<'' | EventStatus>('');
+    const [period, setPeriod] = useState<Period>('upcoming');
+
+    // Busca no servidor (cobre eventos além dos 100 carregados), com um respiro enquanto digita.
+    useEffect(() => {
+        const timer = setTimeout(() => setSearch(searchInput.trim()), 300);
+        return () => clearTimeout(timer);
+    }, [searchInput]);
+
+    const { data, isLoading } = useQuery({
+        queryKey: ['events', 'list', search],
+        queryFn: () => eventsApi.list(undefined, search || undefined),
+        placeholderData: (previous) => previous,
+    });
 
     const { register, handleSubmit, reset, watch, formState: { errors } } = useForm<FormData>({
         resolver: zodResolver(schema),
@@ -86,7 +170,18 @@ export default function Events() {
         });
     };
 
-    const events = data?.data ?? [];
+    const allEvents = useMemo(() => data?.data ?? [], [data]);
+    const events = useMemo(() => {
+        const todayKey = dayKey(new Date().toISOString());
+        const filtered = allEvents
+            .filter((e) => !kindFilter || e.kind === kindFilter)
+            .filter((e) => !statusFilter || e.status === statusFilter)
+            .filter((e) => period === 'all' || isUpcoming(e, todayKey) === (period === 'upcoming'));
+        // Próximos: o mais perto primeiro. Passados e "todos": o mais recente primeiro.
+        return filtered.sort((a, b) => (period === 'upcoming' ? +new Date(a.startDate) - +new Date(b.startDate) : +new Date(b.startDate) - +new Date(a.startDate)));
+    }, [allEvents, kindFilter, statusFilter, period]);
+    const hasFilters = !!search || !!kindFilter || !!statusFilter || period !== 'all';
+    const clearFilters = () => { setSearchInput(''); setSearch(''); setKindFilter(''); setStatusFilter(''); setPeriod('all'); };
 
     return (
         <PageLayout
@@ -104,37 +199,71 @@ export default function Events() {
                 </>
             }
         >
+            <Filters>
+                <SearchBox>
+                    <Search size={15} />
+                    <Input type="search" aria-label="Buscar evento pelo título" placeholder="Buscar evento pelo título" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} />
+                </SearchBox>
+                <Select aria-label="Filtrar por tipo" value={kindFilter} onChange={(e) => setKindFilter(e.target.value as '' | AppEvent['kind'])} style={{ width: 'auto' }}>
+                    <option value="">Todos os tipos</option>
+                    {(Object.keys(KIND_LABEL) as AppEvent['kind'][]).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+                </Select>
+                <Select aria-label="Filtrar por status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as '' | EventStatus)} style={{ width: 'auto' }}>
+                    <option value="">Todos os status</option>
+                    {EVENT_STATUS_VALUES.map((st) => <option key={st} value={st}>{STATUS_LABEL[st]}</option>)}
+                </Select>
+                <Segmented
+                    ariaLabel="Período dos eventos"
+                    value={period}
+                    onChange={setPeriod}
+                    options={[{ value: 'upcoming', label: 'Próximos' }, { value: 'past', label: 'Passados' }, { value: 'all', label: 'Todos' }]}
+                />
+            </Filters>
+
             <TableWrapper>
                 <Table>
                     <Thead>
                         <tr>
                             <Th>Evento</Th>
                             <Th>Tipo</Th>
-                            <Th>Data</Th>
+                            <Th>Período</Th>
                             <Th>Local</Th>
                             <Th>Status</Th>
-                            <Th></Th>
                         </tr>
                     </Thead>
                     <tbody>
                         {events.map((event) => (
                             <Tr key={event.id} onClick={() => navigate(`/events/${event.id}`)} style={{ cursor: 'pointer' }}>
-                                <Td>{event.title}</Td>
+                                <Td><TitleLink to={`/events/${event.id}`} onClick={(e) => e.stopPropagation()}>{event.title}</TitleLink></Td>
                                 <Td><Badge $tone="info">{KIND_LABEL[event.kind]}</Badge></Td>
-                                <Td>{formatAppDate(event.startDate, 'dd/MM/yyyy')}</Td>
+                                <Td style={{ whiteSpace: 'nowrap' }}>{formatPeriod(event)}</Td>
                                 <Td>{event.location || '—'}</Td>
                                 <Td><Badge $tone={STATUS_TONE[event.status]}>{STATUS_LABEL[event.status]}</Badge></Td>
-                                <Td>
-                                    <Button $variant="ghost" onClick={(e) => { e.stopPropagation(); navigate(`/events/${event.id}`); }}>
-                                        Abrir
-                                    </Button>
-                                </Td>
                             </Tr>
                         ))}
                     </tbody>
                 </Table>
-                {!isLoading && events.length === 0 && <EmptyState>Nenhum evento cadastrado ainda.</EmptyState>}
+                {!isLoading && events.length === 0 && (
+                    allEvents.length === 0 && !hasFilters ? (
+                        <EmptyState>
+                            Nenhum evento cadastrado ainda.
+                            {canManageEvents && <>&nbsp;<LinkButton type="button" onClick={openCreate}>Criar o primeiro evento</LinkButton></>}
+                        </EmptyState>
+                    ) : (
+                        <EmptyState>
+                            Nenhum evento com esses filtros.&nbsp;
+                            {period === 'upcoming' && !search && !kindFilter && !statusFilter ? (
+                                <LinkButton type="button" onClick={() => setPeriod('all')}>Ver todos os eventos</LinkButton>
+                            ) : (
+                                <LinkButton type="button" onClick={clearFilters}>Limpar filtros</LinkButton>
+                            )}
+                        </EmptyState>
+                    )
+                )}
             </TableWrapper>
+            {data && data.total > data.data.length && (
+                <p style={{ fontSize: '0.75rem', margin: '0.5rem 0 0' }}>Mostrando os {data.data.length} mais recentes de {data.total} eventos. Use a busca para achar os demais.</p>
+            )}
 
             <Modal open={modalOpen} onOpenChange={setModalOpen} title="Novo evento" width="560px">
                 <Form onSubmit={handleSubmit(onSubmit)}>
