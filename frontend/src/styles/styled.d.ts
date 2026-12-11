@@ -28,6 +28,8 @@ declare module 'styled-components' {
             infoDark: string;
             gray: string;
             textMuted: string;
+            warningLight: string;
+            warningDark: string;
         };
         radii: {
             sm: string;

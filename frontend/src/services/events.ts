@@ -89,8 +89,8 @@ export interface CreateEventInput {
 }
 
 export const eventsApi = {
-    list: async (kind?: EventKind) => {
-        const { data } = await api.get<Paginated<AppEvent>>('/events', { params: { kind, limit: 100 } });
+    list: async (kind?: EventKind, search?: string) => {
+        const { data } = await api.get<Paginated<AppEvent>>('/events', { params: { kind, search, limit: 100 } });
         return data;
     },
     get: async (id: string) => {
@@ -123,7 +123,21 @@ export interface Designation {
     team: Team | null;
 }
 
+/** Por que alguém não pode ser escalado num turno (mesmas regras do servidor ao escalar). */
+export interface AvailabilityBlock {
+    reason: 'conflict' | 'unqualified';
+    message: string;
+}
+
+/** staffMemberId → shiftId → motivo. Quem está livre não aparece. */
+export type AvailabilityMap = Record<string, Record<string, AvailabilityBlock>>;
+
 export const designationsApi = {
+    /** Quem está bloqueado em cada um dos turnos (conflito de horário ou certificado vencido). */
+    availability: async (eventId: string, shiftIds: string[]) => {
+        const { data } = await api.get<AvailabilityMap>(`/events/${eventId}/designations/availability`, { params: { shiftIds: shiftIds.join(',') } });
+        return data;
+    },
     list: async (eventId: string) => {
         const { data } = await api.get<Designation[]>(`/events/${eventId}/designations`);
         return data;

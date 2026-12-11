@@ -53,8 +53,8 @@ const Notice = styled.div<{ $tone: 'warn' | 'info' }>`
     font-size: 0.75rem;
     padding: 0.2rem 0.5rem;
     border-radius: ${({ theme }) => theme.radii.sm};
-    background: ${({ $tone }) => ($tone === 'warn' ? '#fff4e6' : '#e7f5ff')};
-    color: ${({ $tone }) => ($tone === 'warn' ? '#d9480f' : '#1864ab')};
+    background: ${({ $tone, theme }) => ($tone === 'warn' ? theme.colors.warningLight : theme.colors.infoLight)};
+    color: ${({ $tone, theme }) => ($tone === 'warn' ? theme.colors.warningDark : theme.colors.infoDark)};
 `;
 
 const DayChip = styled.label<{ $on: boolean }>`
@@ -69,8 +69,20 @@ const DayChip = styled.label<{ $on: boolean }>`
     font-weight: 600;
     cursor: pointer;
 
+    position: relative;
+
+    /* Escondido só visualmente: continua focável pelo teclado. */
     input {
-        display: none;
+        position: absolute;
+        opacity: 0;
+        width: 1px;
+        height: 1px;
+        pointer-events: none;
+    }
+
+    &:focus-within {
+        outline: 2px solid ${({ theme }) => theme.colors.primary};
+        outline-offset: 2px;
     }
 `;
 
@@ -249,7 +261,7 @@ function ShiftRow({ eventId, shift, onChanged }: { eventId: string; shift: Event
             <Input aria-label="Início do turno" type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} />
             <Input aria-label="Fim do turno" type="datetime-local" value={end} onChange={(e) => setEnd(e.target.value)} />
             <div style={{ display: 'flex', gap: '0.25rem', alignItems: 'center' }}>
-                {designations > 0 && <span style={{ fontSize: '0.7rem', color: '#6c757d', whiteSpace: 'nowrap' }}>{designations} escalado(s)</span>}
+                {designations > 0 && <span style={{ fontSize: '0.7rem', color: 'inherit', opacity: 0.7, whiteSpace: 'nowrap' }}>{designations} escalado(s)</span>}
                 <Button type="button" $variant="ghost" disabled={!dirty || saveMutation.isPending} onClick={() => saveMutation.mutate()} aria-label="Salvar turno" title={dirty ? 'Salvar (remarca a escala de quem está no turno)' : 'Sem alterações'}>
                     <Save size={14} />
                 </Button>

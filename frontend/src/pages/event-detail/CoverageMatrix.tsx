@@ -2,9 +2,12 @@
 //
 // Matriz de cobertura: postos (linhas) × turnos (colunas, agrupados por dia). É a visão que mostra
 // os buracos e os excessos de uma vez — e cada célula é um atalho para escalar alguém ali.
+// Tem legenda, filtro "só buracos" e um botão que leva ao próximo buraco.
 
+import { useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
-import { Plus } from 'lucide-react';
+import { Plus, ArrowDownToLine } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
 import { isRangeName, type CoverageState, type Schedule } from '@/utils/schedule';
 
 const TINT: Record<CoverageState, string> = {
@@ -23,8 +26,20 @@ const INK: Record<CoverageState, string> = {
     open: '#1864ab',
 };
 
+const LEGEND: { state: CoverageState; label: string }[] = [
+    { state: 'empty', label: 'Sem ninguém' },
+    { state: 'partial', label: 'Faltam pessoas' },
+    { state: 'full', label: 'Completo' },
+    { state: 'over', label: 'Acima do necessário' },
+    { state: 'open', label: 'Sem quantidade definida' },
+];
+
+/** Altura fixa da 1ª linha do cabeçalho: a 2ª gruda logo abaixo dela ao rolar. */
+const HEAD_ROW = '2rem';
+
 const Scroll = styled.div`
-    overflow-x: auto;
+    overflow: auto;
+    max-height: 70vh;
     border: 1px solid ${({ theme }) => theme.colors.borderLight};
     border-radius: ${({ theme }) => theme.radii.md};
     background: ${({ theme }) => theme.colors.white};
@@ -46,11 +61,23 @@ const Grid = styled.table`
     }
 
     thead th {
+        position: sticky;
+        z-index: 2;
         background: ${({ theme }) => theme.colors.lightGray};
         font-size: 0.6875rem;
         text-transform: uppercase;
         letter-spacing: 0.02em;
         color: ${({ theme }) => theme.colors.textMedium};
+    }
+
+    thead tr:first-child th {
+        top: 0;
+        height: ${HEAD_ROW};
+        box-sizing: border-box;
+    }
+
+    thead tr:nth-child(2) th {
+        top: ${HEAD_ROW};
     }
 
     th.corner,
@@ -63,6 +90,7 @@ const Grid = styled.table`
     }
 
     thead th.corner {
+        z-index: 3;
         background: ${({ theme }) => theme.colors.lightGray};
     }
 
@@ -85,7 +113,7 @@ const Grid = styled.table`
     }
 `;
 
-const Cell = styled.button<{ $state: CoverageState; $clickable: boolean }>`
+const Cell = styled.button<{ $state: CoverageState; $clickable: boolean; $highlight: boolean }>`
     display: block;
     width: 100%;
     min-width: 120px;
@@ -97,18 +125,31 @@ const Cell = styled.button<{ $state: CoverageState; $clickable: boolean }>`
     color: inherit;
     font: inherit;
     cursor: ${({ $clickable }) => ($clickable ? 'pointer' : 'default')};
+    outline: ${({ $highlight, $state }) => ($highlight ? `3px solid ${INK[$state]}` : 'none')};
+    outline-offset: 1px;
 
     &:hover {
         outline: ${({ $clickable, $state }) => ($clickable ? `2px solid ${INK[$state]}` : 'none')};
+    }
+
+    &:focus-visible {
+        outline: 3px solid ${({ theme }) => theme.colors.primary};
     }
 
     .count {
         display: flex;
         align-items: center;
         justify-content: space-between;
+        gap: 0.4rem;
         font-weight: 700;
         color: ${({ $state }) => INK[$state]};
         margin-bottom: 2px;
+    }
+
+    /* Texto ao lado do número: o estado não depende só da cor. */
+    .hint {
+        font-weight: 600;
+        font-size: 0.6875rem;
     }
 
     .name {
@@ -121,6 +162,56 @@ const Cell = styled.button<{ $state: CoverageState; $clickable: boolean }>`
     }
 `;
 
+const Legend = styled.div`
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.9rem;
+    margin-top: 0.5rem;
+    font-size: 0.7rem;
+    color: ${({ theme }) => theme.colors.textMuted};
+`;
+
+const Swatch = styled.span<{ $state: CoverageState }>`
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+
+    &::before {
+        content: '';
+        width: 0.8rem;
+        height: 0.8rem;
+        border-radius: 3px;
+        background: ${({ $state }) => TINT[$state]};
+        border: 1px solid ${({ $state }) => INK[$state]};
+    }
+`;
+
+const Bar = styled.div`
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+    margin-bottom: 0.5rem;
+    font-size: 0.8125rem;
+
+    .alert {
+        color: ${({ theme }) => theme.colors.warningDark};
+        font-weight: 600;
+    }
+
+    .ok {
+        color: ${({ theme }) => theme.colors.success};
+        font-weight: 600;
+    }
+
+    label {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        cursor: pointer;
+    }
+`;
+
 interface CoverageMatrixProps {
     schedule: Schedule;
     canManage: boolean;
@@ -128,8 +219,29 @@ interface CoverageMatrixProps {
     onCellClick: (shiftId: string, postId: string | null) => void;
 }
 
+const cellId = (shiftId: string, postId: string | null) => `cov-${shiftId}-${postId ?? 'none'}`;
+
+/** Célula com vaga a preencher: vazia, ou abaixo da quantidade necessária. */
+const hasHole = (state: CoverageState, post: unknown) => post !== null && (state === 'empty' || state === 'partial');
+
 export function CoverageMatrix({ schedule, canManage, onCellClick }: CoverageMatrixProps) {
+    const [onlyHoles, setOnlyHoles] = useState(false);
+    const [highlight, setHighlight] = useState<string | null>(null);
+    const holeIndex = useRef(-1);
+    const highlightTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+    useEffect(() => () => clearTimeout(highlightTimer.current), []);
+
     const shifts = schedule.days.flatMap((day) => day.shifts.map((block) => ({ day, block })));
+
+    // Buracos na ordem em que aparecem (turno a turno, posto a posto) — é a ordem do botão "próximo".
+    const holes = useMemo(
+        () => shifts.flatMap(({ block }) => block.slots.filter((slot) => hasHole(slot.state, slot.post)).map((slot) => ({ shiftId: block.shift.id, postId: slot.post!.id }))),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [schedule],
+    );
+    const emptyCells = shifts.reduce((sum, { block }) => sum + block.slots.filter((s) => s.post && s.state === 'empty').length, 0);
+
     if (shifts.length === 0) return null;
 
     // Linhas: todos os postos (na ordem de cadastro) + "Sem posto" se alguém estiver escalado sem posto.
@@ -139,15 +251,43 @@ export function CoverageMatrix({ schedule, canManage, onCellClick }: CoverageMat
     const postRows = rows.filter((id): id is string => id !== null);
     const allRows: (string | null)[] = hasNoPostRow ? [...postRows, null] : postRows;
 
-    const emptyCells = shifts.reduce((sum, { block }) => sum + block.slots.filter((s) => s.post && s.state === 'empty').length, 0);
+    const holeRows = new Set(holes.map((h) => h.postId));
+    const visibleRows = onlyHoles ? allRows.filter((id) => id !== null && holeRows.has(id)) : allRows;
+
+    const goToNextHole = () => {
+        if (holes.length === 0) return;
+        holeIndex.current = (holeIndex.current + 1) % holes.length;
+        const hole = holes[holeIndex.current];
+        const id = cellId(hole.shiftId, hole.postId);
+        setHighlight(id);
+        clearTimeout(highlightTimer.current);
+        highlightTimer.current = setTimeout(() => setHighlight(null), 2500);
+        // Espera o React pintar (o filtro "só buracos" pode ter acabado de mudar as linhas).
+        requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' }));
+    };
 
     return (
         <div>
-            {emptyCells > 0 && (
-                <div style={{ marginBottom: '0.5rem', fontSize: '0.8125rem', color: '#d9480f', fontWeight: 600 }}>
-                    {emptyCells} posto(s)/turno(s) sem ninguém escalado.
-                </div>
-            )}
+            <Bar>
+                {holes.length === 0 ? (
+                    <span className="ok">Todos os postos estão com a quantidade necessária.</span>
+                ) : (
+                    <>
+                        <span className="alert">
+                            {emptyCells > 0 ? `${emptyCells} posto(s)/turno(s) sem ninguém` : null}
+                            {emptyCells > 0 && holes.length > emptyCells ? ' · ' : null}
+                            {holes.length > emptyCells ? `${holes.length - emptyCells} com vagas abertas` : null}
+                        </span>
+                        <Button type="button" $variant="secondary" onClick={goToNextHole}>
+                            <ArrowDownToLine size={14} /> Próximo buraco ({holes.length})
+                        </Button>
+                        <label>
+                            <input type="checkbox" checked={onlyHoles} onChange={(e) => setOnlyHoles(e.target.checked)} />
+                            Só postos com buraco
+                        </label>
+                    </>
+                )}
+            </Bar>
             <Scroll>
                 <Grid>
                     <thead>
@@ -174,7 +314,7 @@ export function CoverageMatrix({ schedule, canManage, onCellClick }: CoverageMat
                         </tr>
                     </thead>
                     <tbody>
-                        {allRows.map((postId) => {
+                        {visibleRows.map((postId) => {
                             const label = postId === null ? { name: 'Sem posto', cap: null, plan: null as string | null } : (() => {
                                 const slot = first.slots.find((s) => s.post?.id === postId)!;
                                 return { name: slot.post!.name, cap: slot.capacity, plan: slot.plan?.name ?? null };
@@ -189,20 +329,29 @@ export function CoverageMatrix({ schedule, canManage, onCellClick }: CoverageMat
                                         const slot = block.slots.find((s) => (s.post?.id ?? null) === postId);
                                         const people = slot?.people ?? [];
                                         const state: CoverageState = slot?.state ?? 'empty';
-                                        const clickable = canManage && postId !== null;
+                                        // Quem gerencia clica em qualquer posto; células com gente abrem o painel para todos.
+                                        const clickable = (canManage && postId !== null) || people.length > 0;
+                                        const id = cellId(block.shift.id, postId);
+                                        const missing = label.cap != null ? label.cap - people.length : 0;
+                                        const hint = state === 'empty' ? 'vazio' : state === 'partial' ? `falta ${missing}` : state === 'over' ? `+${-missing}` : null;
                                         return (
                                             <td key={block.shift.id} className={i === 0 || shifts[i - 1].day.key !== day.key ? 'day-start' : undefined}>
                                                 <Cell
+                                                    id={id}
                                                     type="button"
                                                     $state={state}
                                                     $clickable={clickable}
+                                                    $highlight={highlight === id}
                                                     disabled={!clickable}
                                                     onClick={() => onCellClick(block.shift.id, postId)}
-                                                    aria-label={`${label.name}, ${day.label}, ${block.shift.name}: ${people.length} pessoa(s)`}
+                                                    aria-label={`${label.name}, ${day.label}, ${block.shift.name}: ${people.length} pessoa(s)${clickable ? (canManage ? '. Clique para ver ou escalar.' : '. Clique para ver.') : ''}`}
                                                 >
                                                     <span className="count">
-                                                        {label.cap != null ? `${people.length}/${label.cap}` : people.length}
-                                                        {clickable && people.length < (label.cap ?? 1) && <Plus size={12} />}
+                                                        <span>
+                                                            {label.cap != null ? `${people.length}/${label.cap}` : people.length}
+                                                            {hint && <span className="hint"> · {hint}</span>}
+                                                        </span>
+                                                        {canManage && postId !== null && people.length < (label.cap ?? 1) && <Plus size={12} />}
                                                     </span>
                                                     {people.map((p) => (
                                                         <span key={p.designationId} className={`name${p.status === 'PENDING' ? ' pending' : ''}`}>
@@ -228,7 +377,10 @@ export function CoverageMatrix({ schedule, canManage, onCellClick }: CoverageMat
                     </tbody>
                 </Grid>
             </Scroll>
-            <div style={{ marginTop: '0.4rem', fontSize: '0.7rem', color: '#6c757d' }}>* aguardando confirmação · quem recusou não aparece aqui.</div>
+            <Legend>
+                {LEGEND.map(({ state, label }) => <Swatch key={state} $state={state}>{label}</Swatch>)}
+                <span>* aguardando confirmação · quem recusou não aparece aqui</span>
+            </Legend>
         </div>
     );
 }

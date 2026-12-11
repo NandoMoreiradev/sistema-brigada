@@ -23,13 +23,15 @@ Para quem monta e acompanha a escala do evento. Vale para eventos de vários dia
 - **Adicionar posto** → clique no local da planta → dê o nome e **quantas pessoas o posto precisa**.
 - Arraste o pino para reposicionar. Clique no pino para renomear, ajustar a quantidade ou remover.
 
-### 3. Escalar (aba **Escala → Nova designação**)
-- Marque as **pessoas**, a **função**, os **turnos** (pode marcar vários, inclusive "dia todo") e o **posto**.
+### 3. Escalar (aba **Escala → Escalar pessoas**)
+- Marque as **pessoas**, a **função**, os **turnos** (pode marcar vários, inclusive "todos os turnos do dia") e o **posto**.
 - O resumo mostra "pessoas × turnos = designações". Cada pessoa recebe **um** aviso, mesmo escalada em vários turnos.
 - Atalho: na **Cobertura**, clique numa célula (posto × turno) e o formulário já abre com aquele turno e posto.
 - Não deixa escalar a mesma pessoa em turnos que se sobrepõem, nem quem está com o certificado vencido.
 
 ### 4. Acompanhar (aba **Escala**)
+- Um **checklist** no topo (Turnos → Postos → Escalar) mostra o que falta preparar e some quando tudo está pronto. O **resumo** logo abaixo mostra pessoas escaladas, pendentes e vagas abertas (clique para ver só os pendentes ou os buracos).
+- Com turnos e postos prontos, a aba abre na **Cobertura**; na matriz, use **Próximo buraco** e **Só postos com buraco**.
 - Alterne entre **Lista** e **Cobertura** no controle no topo da aba.
 - **Lista**: quem está onde. A **situação** (pendente, confirmada, recusada) é uma etiqueta que se altera com um toque. O menu **⋯** de cada linha tem **Editar** e **Remover**. Filtre por dia (só aparece se o evento tem mais de um dia) e por situação.
 - **Cobertura** (postos × turnos): 🟥 vermelho = sem ninguém · 🟨 amarelo = parcial · 🟩 verde = completo · 🟪 roxo = acima do necessário. É a melhor tela para achar buracos. `*` = ainda não confirmou.

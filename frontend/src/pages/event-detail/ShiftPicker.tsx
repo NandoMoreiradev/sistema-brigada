@@ -43,8 +43,20 @@ const Chip = styled.label<{ $checked: boolean }>`
     font-weight: 600;
     cursor: pointer;
 
+    position: relative;
+
+    /* Escondido só visualmente: continua focável pelo teclado. */
     input {
-        display: none;
+        position: absolute;
+        opacity: 0;
+        width: 1px;
+        height: 1px;
+        pointer-events: none;
+    }
+
+    &:focus-within {
+        outline: 2px solid ${({ theme }) => theme.colors.primary};
+        outline-offset: 2px;
     }
 
     small {
@@ -93,7 +105,7 @@ export function ShiftPicker({ days, value, onChange, showCounts }: ShiftPickerPr
                                 ref={(el) => { if (el) el.indeterminate = someSelected && !allSelected; }}
                                 onChange={() => toggleDay(day)}
                             />
-                            {day.label} <span style={{ fontWeight: 500, fontSize: '0.75rem', color: '#6c757d' }}>· dia todo</span>
+                            {day.label} <span style={{ fontWeight: 500, fontSize: '0.75rem', opacity: 0.7 }}>· todos os turnos do dia</span>
                         </DayHeader>
                         <Chips>
                             {day.shifts.map(({ shift, title, total }) => (

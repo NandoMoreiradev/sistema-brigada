@@ -31,6 +31,9 @@ export const theme = {
         infoDark: '#0369a1',
         gray: '#6c757d',
         textMuted: '#6c757d',
+
+        warningLight: '#fff4e6',
+        warningDark: '#d9480f',
     },
 
     radii: {

@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Patch, Delete, Param, UseGuards, BadRequestException } from '@nestjs/common';
+import { Controller, Get, Post, Body, Patch, Delete, Param, UseGuards, BadRequestException, Query } from '@nestjs/common';
 import { DesignationsService } from './designations.service';
 import { CreateDesignationDto } from './dto/create-designation.dto';
 import { CreateBulkDesignationDto } from './dto/create-bulk-designation.dto';
@@ -46,6 +46,18 @@ export class DesignationsController {
         @ActiveOrganizationId() organizationId: string | undefined,
     ) {
         return this.designationsService.createBulk(eventId, this.requireOrganizationId(organizationId), dto);
+    }
+
+    /** Quem está bloqueado em cada turno (conflito/certificado). `shiftIds` = ids separados por vírgula. */
+    @Get('availability')
+    @RequirePermission('events:manage')
+    availability(
+        @Param('eventId') eventId: string,
+        @Query('shiftIds') shiftIds: string | undefined,
+        @ActiveOrganizationId() organizationId: string | undefined,
+    ) {
+        const ids = (shiftIds ?? '').split(',').map((id) => id.trim()).filter(Boolean);
+        return this.designationsService.availability(eventId, this.requireOrganizationId(organizationId), ids);
     }
 
     @Get()
