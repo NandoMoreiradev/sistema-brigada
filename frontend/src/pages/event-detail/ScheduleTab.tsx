@@ -194,6 +194,8 @@ export function ScheduleTab({ eventId, onGoToTab }: { eventId: string; /** Troca
     const [dayFilter, setDayFilter] = useState('all');
     const [statusFilter, setStatusFilter] = useState<'all' | DesignationStatus>('all');
     const [groupBy, setGroupBy] = useState<GroupBy>('none');
+    // Filtro de planta: só existe com 2+ plantas ('all' = todas).
+    const [planFilter, setPlanFilter] = useState('all');
     const [createOpen, setCreateOpen] = useState(false);
     const [editing, setEditing] = useState<Designation | null>(null);
     const [cell, setCell] = useState<{ shiftId: string; postId: string | null } | null>(null);
@@ -363,13 +365,31 @@ export function ScheduleTab({ eventId, onGoToTab }: { eventId: string; /** Troca
     const postOptions = (shiftIds: string[]) =>
         posts.map((p) => <option key={p.id} value={p.id}>{postOptionLabel(p, planNameOf(p), occupancy, shiftIds)}</option>);
 
+    const multiPlan = schedule.plans.length > 1;
+    const activePlan = multiPlan && schedule.plans.some((pl) => pl.id === planFilter) ? planFilter : 'all';
+    /** Cobertura só com os postos da planta escolhida (e o total recalculado). */
+    const planSchedule: Schedule = useMemo(() => {
+        if (activePlan === 'all') return schedule;
+        return {
+            ...schedule,
+            days: schedule.days.map((day) => ({
+                ...day,
+                shifts: day.shifts.map((b) => {
+                    const slots = b.slots.filter((sl) => sl.post?.floorPlanId === activePlan);
+                    return { ...b, slots, total: slots.reduce((n, sl) => n + sl.people.length, 0) };
+                }),
+            })),
+        };
+    }, [schedule, activePlan]);
+
     const listed = useMemo(() => {
         const startOf = (d: Designation) => +new Date(d.shift?.start ?? d.shiftStart);
         return designations
             .filter((d) => statusFilter === 'all' || d.status === statusFilter)
+            .filter((d) => activePlan === 'all' || d.post?.floorPlanId === activePlan)
             .filter((d) => dayFilter === 'all' || dayKeyOf(d.shift?.start ?? d.shiftStart) === dayFilter)
             .sort((a, b) => startOf(a) - startOf(b) || (a.post?.name ?? '~').localeCompare(b.post?.name ?? '~', 'pt-BR') || a.staffMember.user.name.localeCompare(b.staffMember.user.name, 'pt-BR'));
-    }, [designations, statusFilter, dayFilter]);
+    }, [designations, statusFilter, dayFilter, activePlan]);
 
     const counts = useMemo(() => {
         const base = { all: designations.length, PENDING: 0, CONFIRMED: 0, DECLINED: 0 };
@@ -378,6 +398,7 @@ export function ScheduleTab({ eventId, onGoToTab }: { eventId: string; /** Troca
     }, [designations]);
 
     const hasDesignations = designations.length > 0;
+    const hasDesignationsOrPosts = hasDesignations || posts.length > 0;
     const stats: ScheduleStats = useMemo(() => {
         const slots = schedule.days.flatMap((d) => d.shifts.flatMap((b) => b.slots)).filter((slot) => slot.post);
         return {
@@ -453,6 +474,17 @@ export function ScheduleTab({ eventId, onGoToTab }: { eventId: string; /** Troca
                 <ScheduleSummary stats={stats} onShowPending={showPending} onShowHoles={() => setView('coverage')} />
             )}
 
+            {multiPlan && hasDesignationsOrPosts && (
+                <div style={{ marginBottom: '0.75rem' }}>
+                <Segmented
+                    ariaLabel="Filtrar por planta"
+                    value={activePlan}
+                    onChange={setPlanFilter}
+                    options={[{ value: 'all', label: 'Todas as plantas' }, ...schedule.plans.map((pl) => ({ value: pl.id, label: pl.name }))]}
+                />
+                </div>
+            )}
+
             {view === 'coverage' ? (
                 schedule.days.length === 0 ? (
                     <EmptyState>Crie os turnos do evento para ver a cobertura dos postos.</EmptyState>
@@ -461,7 +493,7 @@ export function ScheduleTab({ eventId, onGoToTab }: { eventId: string; /** Troca
                         Cadastre os postos para ver a cobertura.&nbsp;<LinkButton type="button" onClick={() => onGoToTab?.('map')}>Ir para o Mapa</LinkButton>
                     </EmptyState>
                 ) : (
-                    <CoverageMatrix schedule={schedule} canManage={canManage && shifts.length > 0} onCellClick={onCellClick} />
+                    <CoverageMatrix schedule={planSchedule} canManage={canManage && shifts.length > 0} onCellClick={onCellClick} />
                 )
             ) : (
                 <>
