@@ -10,7 +10,7 @@ import { useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { useForm } from 'react-hook-form';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Copy, Printer, Clock, Share2, ChevronDown, User } from 'lucide-react';
+import { Plus, Copy, CopyPlus, Printer, Clock, Share2, ChevronDown, User } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { ActionMenu } from '@/components/ui/ActionMenu';
 import { Segmented } from '@/components/ui/Segmented';
@@ -34,6 +34,7 @@ import { SetupChecklist, ScheduleSummary, type ScheduleStats } from './ScheduleO
 import { PersonPicker, blockOf } from './PersonPicker';
 import { CellPanel } from './CellPanel';
 import { ScheduleList, type GroupBy } from './ScheduleList';
+import { CopyDayModal } from './CopyDayModal';
 
 const Sub = styled.span`
     font-size: 0.75rem;
@@ -200,6 +201,7 @@ export function ScheduleTab({ eventId, onGoToTab }: { eventId: string; /** Troca
     const [editing, setEditing] = useState<Designation | null>(null);
     const [cell, setCell] = useState<{ shiftId: string; postId: string | null } | null>(null);
     const [shiftsOpen, setShiftsOpen] = useState(false);
+    const [copyOpen, setCopyOpen] = useState(false);
     const [exportOpen, setExportOpen] = useState(false);
     const [exportMode, setExportMode] = useState<'group' | 'person'>('group');
     const [printIds, setPrintIds] = useState<string[] | null>(null);
@@ -311,6 +313,19 @@ export function ScheduleTab({ eventId, onGoToTab }: { eventId: string; /** Troca
     const requestRemove = (items: Designation[]) => {
         if (items.length > 1 && !window.confirm(`Remover ${items.length} escalas?`)) return;
         removeMutation.mutate(items);
+    };
+
+    /** Arrastar uma pessoa para outra célula da matriz: muda turno e/ou posto (mesmas regras de conflito do editar). */
+    const moveMutation = useMutation({
+        mutationFn: ({ designationId, shiftId, postId }: { designationId: string; shiftId: string; postId: string | null }) =>
+            designationsApi.update(eventId, designationId, { shiftId, postId }),
+        onSuccess: () => { toast.success('Escala movida.'); invalidate(); },
+        onError: (error: unknown) => toast.error(apiErrorMessage(error, 'Não foi possível mover a escala.')),
+    });
+    const onMovePerson = (designationId: string, shiftId: string, postId: string | null) => {
+        const d = designations.find((x) => x.id === designationId);
+        if (!d || (d.shiftId === shiftId && (d.post?.id ?? null) === postId)) return;
+        moveMutation.mutate({ designationId, shiftId, postId });
     };
 
     const updateMutation = useMutation({
@@ -452,6 +467,9 @@ export function ScheduleTab({ eventId, onGoToTab }: { eventId: string; /** Troca
                             { label: 'Imprimir lista', icon: <Printer size={14} />, onSelect: () => setPrintIds(schedule.days.flatMap((d) => d.shifts.map((s) => s.shift.id))) },
                         ]}
                     />
+                    {canManage && schedule.days.length > 1 && hasDesignations && (
+                        <Button $variant="ghost" onClick={() => setCopyOpen(true)} title="Copiar a escala de um dia para outro"><CopyPlus size={14} /> Copiar dia</Button>
+                    )}
                     {canManage && (
                         <Button $variant="ghost" onClick={() => setShiftsOpen(true)} title="Criar e editar os turnos do evento"><Clock size={14} /> Turnos ({shifts.length})</Button>
                     )}
@@ -493,7 +511,7 @@ export function ScheduleTab({ eventId, onGoToTab }: { eventId: string; /** Troca
                         Cadastre os postos para ver a cobertura.&nbsp;<LinkButton type="button" onClick={() => onGoToTab?.('map')}>Ir para o Mapa</LinkButton>
                     </EmptyState>
                 ) : (
-                    <CoverageMatrix schedule={planSchedule} canManage={canManage && shifts.length > 0} onCellClick={onCellClick} />
+                    <CoverageMatrix schedule={planSchedule} canManage={canManage && shifts.length > 0} onCellClick={onCellClick} onMovePerson={canManage ? onMovePerson : undefined} />
                 )
             ) : (
                 <>
@@ -664,6 +682,8 @@ export function ScheduleTab({ eventId, onGoToTab }: { eventId: string; /** Troca
             {canManage && event && (
                 <ShiftsManager eventId={eventId} eventStart={event.startDate} eventEnd={event.endDate} shifts={shifts} open={shiftsOpen} onOpenChange={setShiftsOpen} />
             )}
+
+            {canManage && <CopyDayModal eventId={eventId} days={schedule.days} open={copyOpen} onOpenChange={setCopyOpen} onDone={invalidate} />}
 
             {event && <ExportModal event={event} designations={designations} open={exportOpen} initialMode={exportMode} onOpenChange={setExportOpen} onPrintList={setPrintIds} />}
 

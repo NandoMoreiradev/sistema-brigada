@@ -2,6 +2,7 @@ import { Controller, Get, Post, Body, Patch, Delete, Param, UseGuards, BadReques
 import { DesignationsService } from './designations.service';
 import { CreateDesignationDto } from './dto/create-designation.dto';
 import { CreateBulkDesignationDto } from './dto/create-bulk-designation.dto';
+import { CopyDayDto } from './dto/copy-day.dto';
 import { UpdateDesignationDto } from './dto/update-designation.dto';
 import { UpdateDesignationStatusDto } from './dto/update-designation-status.dto';
 import { JwtAuthGuard } from '../auth/guard/jwt-auth.guard';
@@ -46,6 +47,17 @@ export class DesignationsController {
         @ActiveOrganizationId() organizationId: string | undefined,
     ) {
         return this.designationsService.createBulk(eventId, this.requireOrganizationId(organizationId), dto);
+    }
+
+    /** Copia a escala de um dia para outro (turnos casados por nome e horário). */
+    @Post('copy-day')
+    @RequirePermission('events:manage')
+    copyDay(
+        @Param('eventId') eventId: string,
+        @Body() dto: CopyDayDto,
+        @ActiveOrganizationId() organizationId: string | undefined,
+    ) {
+        return this.designationsService.copyDay(eventId, this.requireOrganizationId(organizationId), dto);
     }
 
     /** Quem está bloqueado em cada turno (conflito/certificado). `shiftIds` = ids separados por vírgula. */
