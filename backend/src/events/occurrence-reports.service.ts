@@ -55,7 +55,7 @@ export class OccurrenceReportsService {
                             type: 'OCCURRENCE_REPORT_CRITICAL',
                             title: `Ocorrência ${typeLabel} registrada`,
                             message: `"${dto.title}" foi registrada no evento "${event.title}".`,
-                            link: `/events/${eventId}`,
+                            link: `/events/${eventId}?ocorrencia=${report.id}`,
                         }),
                     ),
             );

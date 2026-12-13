@@ -4,7 +4,8 @@
 // um "⋯". Registrar é aberto a todos; editar exige ser o autor ou `events:manage`; remover exige
 // `events:manage`.
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Plus, Paperclip, Pencil, Trash2, Volume2, ExternalLink, Stethoscope, ShieldAlert, Users, FileText, Image, Video, Eye, X, type LucideIcon } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -126,6 +127,18 @@ export function OccurrencesTab({ eventId }: { eventId: string }) {
     const canEditReport = (r: OccurrenceReport) => r.createdByUserId === user?.id || canRemove;
     const { data: reports } = useQuery({ queryKey: ['events', eventId, 'occurrence-reports'], queryFn: () => occurrenceReportsApi.list(eventId) });
     const { register, handleSubmit, reset } = useForm<{ type: string; title: string; description: string }>();
+
+    // Link direto (?ocorrencia=<id>): abre a ocorrência assim que a lista carrega e limpa o parâmetro,
+    // para fechar o modal não reabri-lo.
+    const [searchParams, setSearchParams] = useSearchParams();
+    const linkedId = searchParams.get('ocorrencia');
+    useEffect(() => {
+        if (!linkedId || !reports) return;
+        const found = reports.find((r) => r.id === linkedId);
+        if (found) setViewing(found);
+        else toast.error('Esta ocorrência não existe mais.');
+        setSearchParams((prev) => { prev.delete('ocorrencia'); return prev; }, { replace: true });
+    }, [linkedId, reports, setSearchParams]);
 
     const handleSelectPendingFiles = (fileList: FileList | null) => {
         if (!fileList || fileList.length === 0) return;

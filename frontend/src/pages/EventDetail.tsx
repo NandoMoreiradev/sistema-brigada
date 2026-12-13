@@ -6,7 +6,7 @@
 // Arquivos é comum aos dois.
 
 import { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import * as Tabs from '@radix-ui/react-tabs';
 import styled from 'styled-components';
 import { Plus, CalendarClock, Video, Pencil, Trash2 } from 'lucide-react';
@@ -94,6 +94,9 @@ export default function EventDetail() {
     // Aba controlada: a Escala precisa mandar o usuário para o Mapa (cadastro de postos).
     const [tab, setTab] = useState<string | null>(null);
     const tabsRef = useScrollFade<HTMLDivElement>();
+    // Link direto para uma ocorrência (ex.: vindo da notificação): abre direto a aba Ocorrências.
+    const [searchParams] = useSearchParams();
+    const linkedOccurrenceId = searchParams.get('ocorrencia');
 
     const { data: event } = useQuery({ queryKey: ['events', eventId], queryFn: () => eventsApi.get(eventId) });
 
@@ -180,7 +183,7 @@ export default function EventDetail() {
         >
             {canManageEvent && <EditEventModal event={event} open={editOpen} onOpenChange={setEditOpen} />}
 
-            <Tabs.Root value={tab ?? (isOperation ? 'designations' : 'meeting')} onValueChange={setTab}>
+            <Tabs.Root value={tab ?? (isOperation ? (linkedOccurrenceId ? 'occurrences' : 'designations') : 'meeting')} onValueChange={setTab}>
                 <TabsList ref={tabsRef}>
                     {isOperation ? (
                         <>
