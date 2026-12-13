@@ -6,7 +6,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Plus, Paperclip, Pencil, Trash2, Volume2, ExternalLink, Stethoscope, ShieldAlert, Users, FileText, Image, Video, Eye, X, type LucideIcon } from 'lucide-react';
+import { Plus, Paperclip, Pencil, Trash2, Volume2, ExternalLink, Stethoscope, ShieldAlert, Users, FileText, Image, Video, Eye, X, Printer, type LucideIcon } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/Button';
@@ -22,6 +22,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { hasPermission } from '@/utils/permissions';
 import { formatAppDate } from '@/utils/datetime';
 import { FilterChip } from '@/pages/course-detail/styles';
+import { OccurrenceReportPrint } from './OccurrenceReportPrint';
 import { OccurrenceDetailModal } from './OccurrenceDetailModal';
 import { TabBar, BarGroup, CompactList, CompactRow, RowMain, InlineAction, TypeIcon } from './ListParts';
 
@@ -115,6 +116,7 @@ export function OccurrencesTab({ eventId }: { eventId: string }) {
     const [isUploadingPendingFiles, setIsUploadingPendingFiles] = useState(false);
     const pendingFileInputRef = useRef<HTMLInputElement | null>(null);
     const [typeFilter, setTypeFilter] = useState<string>('all');
+    const [printing, setPrinting] = useState(false);
     const [viewing, setViewing] = useState<OccurrenceReport | null>(null);
     const [attachmentsFor, setAttachmentsFor] = useState<OccurrenceReport | null>(null);
     const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
@@ -304,7 +306,14 @@ export function OccurrencesTab({ eventId }: { eventId: string }) {
                         </>
                     )}
                 </BarGroup>
-                <Button onClick={openNew}><Plus size={16} /> Novo relatório</Button>
+                <BarGroup>
+                    {listed.length > 0 && (
+                        <Button $variant="secondary" onClick={() => setPrinting(true)} disabled={printing}>
+                            <Printer size={16} /> {printing ? 'Preparando…' : 'Relatório final'}
+                        </Button>
+                    )}
+                    <Button onClick={openNew}><Plus size={16} /> Novo relatório</Button>
+                </BarGroup>
             </TabBar>
 
             {all.length === 0 ? (
@@ -345,6 +354,15 @@ export function OccurrencesTab({ eventId }: { eventId: string }) {
                     })}
                     {listed.length === 0 && <CompactRow><RowMain><span className="meta">Nenhuma ocorrência desse tipo.</span></RowMain></CompactRow>}
                 </CompactList>
+            )}
+
+            {printing && (
+                <OccurrenceReportPrint
+                    eventId={eventId}
+                    reports={listed}
+                    typeLabel={(type) => OCCURRENCE_TYPES.find((t) => t.value === type)?.label ?? type}
+                    onFinished={() => setPrinting(false)}
+                />
             )}
 
             <OccurrenceDetailModal
