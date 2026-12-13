@@ -4,8 +4,9 @@
 // um "⋯". Registrar é aberto a todos; editar exige ser o autor ou `events:manage`; remover exige
 // `events:manage`.
 
-import { useRef, useState } from 'react';
-import { Plus, Paperclip, Pencil, Trash2, Volume2, ExternalLink, Stethoscope, ShieldAlert, Users, FileText, Image, Video, Eye, X, type LucideIcon } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { Plus, Paperclip, Pencil, Trash2, Volume2, ExternalLink, Stethoscope, ShieldAlert, Users, FileText, Image, Video, Eye, X, Printer, type LucideIcon } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/Button';
@@ -21,6 +22,8 @@ import { useAuth } from '@/contexts/AuthContext';
 import { hasPermission } from '@/utils/permissions';
 import { formatAppDate } from '@/utils/datetime';
 import { FilterChip } from '@/pages/course-detail/styles';
+import { OccurrenceReportPrint } from './OccurrenceReportPrint';
+import { OccurrenceDetailModal } from './OccurrenceDetailModal';
 import { TabBar, BarGroup, CompactList, CompactRow, RowMain, InlineAction, TypeIcon } from './ListParts';
 
 const OCCURRENCE_TYPES = [
@@ -113,6 +116,8 @@ export function OccurrencesTab({ eventId }: { eventId: string }) {
     const [isUploadingPendingFiles, setIsUploadingPendingFiles] = useState(false);
     const pendingFileInputRef = useRef<HTMLInputElement | null>(null);
     const [typeFilter, setTypeFilter] = useState<string>('all');
+    const [printing, setPrinting] = useState(false);
+    const [viewing, setViewing] = useState<OccurrenceReport | null>(null);
     const [attachmentsFor, setAttachmentsFor] = useState<OccurrenceReport | null>(null);
     const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
     const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
@@ -124,6 +129,18 @@ export function OccurrencesTab({ eventId }: { eventId: string }) {
     const canEditReport = (r: OccurrenceReport) => r.createdByUserId === user?.id || canRemove;
     const { data: reports } = useQuery({ queryKey: ['events', eventId, 'occurrence-reports'], queryFn: () => occurrenceReportsApi.list(eventId) });
     const { register, handleSubmit, reset } = useForm<{ type: string; title: string; description: string }>();
+
+    // Link direto (?ocorrencia=<id>): abre a ocorrência assim que a lista carrega e limpa o parâmetro,
+    // para fechar o modal não reabri-lo.
+    const [searchParams, setSearchParams] = useSearchParams();
+    const linkedId = searchParams.get('ocorrencia');
+    useEffect(() => {
+        if (!linkedId || !reports) return;
+        const found = reports.find((r) => r.id === linkedId);
+        if (found) setViewing(found);
+        else toast.error('Esta ocorrência não existe mais.');
+        setSearchParams((prev) => { prev.delete('ocorrencia'); return prev; }, { replace: true });
+    }, [linkedId, reports, setSearchParams]);
 
     const handleSelectPendingFiles = (fileList: FileList | null) => {
         if (!fileList || fileList.length === 0) return;
@@ -289,7 +306,14 @@ export function OccurrencesTab({ eventId }: { eventId: string }) {
                         </>
                     )}
                 </BarGroup>
-                <Button onClick={openNew}><Plus size={16} /> Novo relatório</Button>
+                <BarGroup>
+                    {listed.length > 0 && (
+                        <Button $variant="secondary" onClick={() => setPrinting(true)} disabled={printing}>
+                            <Printer size={16} /> {printing ? 'Preparando…' : 'Relatório final'}
+                        </Button>
+                    )}
+                    <Button onClick={openNew}><Plus size={16} /> Novo relatório</Button>
+                </BarGroup>
             </TabBar>
 
             {all.length === 0 ? (
@@ -298,7 +322,7 @@ export function OccurrencesTab({ eventId }: { eventId: string }) {
                 <CompactList>
                     {listed.map((r) => {
                         const Icon = TYPE_ICON[r.type] ?? FileText;
-                        const entries: MenuEntry[] = [{ label: 'Anexos', icon: <Paperclip size={14} />, onSelect: () => setAttachmentsFor(r) }];
+                        const entries: MenuEntry[] = [{ label: 'Visualizar', icon: <Eye size={14} />, onSelect: () => setViewing(r) }, { label: 'Anexos', icon: <Paperclip size={14} />, onSelect: () => setAttachmentsFor(r) }];
                         if (canEditReport(r)) entries.push({ label: 'Editar', icon: <Pencil size={14} />, onSelect: () => openEdit(r) });
                         if (canRemove) {
                             entries.push({
@@ -311,7 +335,7 @@ export function OccurrencesTab({ eventId }: { eventId: string }) {
                         return (
                             <CompactRow key={r.id}>
                                 <TypeIcon title={OCCURRENCE_TYPES.find((t) => t.value === r.type)?.label ?? r.type}><Icon size={16} /></TypeIcon>
-                                <RowMain>
+                                <RowMain onClick={() => setViewing(r)} style={{ cursor: 'pointer' }} title="Ver ocorrência">
                                     <span className="title">{r.title}</span>
                                     {r.description && <span className="desc">{r.description}</span>}
                                     <span className="meta">
@@ -331,6 +355,25 @@ export function OccurrencesTab({ eventId }: { eventId: string }) {
                     {listed.length === 0 && <CompactRow><RowMain><span className="meta">Nenhuma ocorrência desse tipo.</span></RowMain></CompactRow>}
                 </CompactList>
             )}
+
+            {printing && (
+                <OccurrenceReportPrint
+                    eventId={eventId}
+                    reports={listed}
+                    typeLabel={(type) => OCCURRENCE_TYPES.find((t) => t.value === type)?.label ?? type}
+                    onFinished={() => setPrinting(false)}
+                />
+            )}
+
+            <OccurrenceDetailModal
+                eventId={eventId}
+                report={viewing}
+                typeLabel={OCCURRENCE_TYPES.find((t) => t.value === viewing?.type)?.label ?? viewing?.type ?? ''}
+                TypeIconComponent={TYPE_ICON[viewing?.type ?? ''] ?? FileText}
+                onClose={() => setViewing(null)}
+                onEdit={viewing && canEditReport(viewing) ? () => { const r = viewing; setViewing(null); openEdit(r); } : undefined}
+                onManageAttachments={viewing && canEditReport(viewing) ? () => { const r = viewing; setViewing(null); setAttachmentsFor(r); } : undefined}
+            />
 
             <Modal
                 open={modalOpen}
