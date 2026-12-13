@@ -90,6 +90,20 @@ export class OccurrenceReportsService {
         });
     }
 
+    /** Detalhe de um relatório, já com os anexos (a lista só traz a contagem). */
+    async findOne(eventId: string, organizationId: string, reportId: string, user: AuthenticatedUser) {
+        await this.eventsService.assertCanViewEvent(eventId, organizationId, user);
+        const operation = await this.eventsService.requireEventOperation(eventId, organizationId);
+        const report = await this.prisma.occurrenceReport.findFirst({
+            where: { id: reportId, eventOperationId: operation.id },
+            include: { ...withReportRelations, files: { orderBy: { createdAt: 'asc' } } },
+        });
+        if (!report) {
+            throw new NotFoundException(`Relatório com ID ${reportId} não encontrado neste evento.`);
+        }
+        return report;
+    }
+
     /** Quem registrou pode corrigir o próprio relatório; senão, exige 'events:manage'. */
     async update(eventId: string, organizationId: string, reportId: string, user: AuthenticatedUser, dto: UpdateOccurrenceReportDto) {
         const operation = await this.eventsService.requireEventOperation(eventId, organizationId);

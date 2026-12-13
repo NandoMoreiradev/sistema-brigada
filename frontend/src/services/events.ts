@@ -277,7 +277,15 @@ export interface OccurrenceReport {
     _count?: { files: number };
 }
 
+export interface OccurrenceReportDetail extends OccurrenceReport {
+    files: OccurrenceReportFile[];
+}
+
 export const occurrenceReportsApi = {
+    get: async (eventId: string, reportId: string) => {
+        const { data } = await api.get<OccurrenceReportDetail>(`/events/${eventId}/occurrence-reports/${reportId}`);
+        return data;
+    },
     list: async (eventId: string) => {
         const { data } = await api.get<OccurrenceReport[]>(`/events/${eventId}/occurrence-reports`);
         return data;

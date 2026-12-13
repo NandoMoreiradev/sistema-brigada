@@ -47,6 +47,17 @@ export class OccurrenceReportsController {
         return this.occurrenceReportsService.findAll(eventId, this.requireOrganizationId(organizationId), user);
     }
 
+    @Get(':reportId')
+    @Roles(...ALL_ORG_ROLES)
+    findOne(
+        @Param('eventId') eventId: string,
+        @Param('reportId') reportId: string,
+        @ActiveOrganizationId() organizationId: string | undefined,
+        @CurrentUser() user: AuthenticatedUser,
+    ) {
+        return this.occurrenceReportsService.findOne(eventId, this.requireOrganizationId(organizationId), reportId, user);
+    }
+
     /** Quem registrou pode corrigir o próprio relatório; senão, exige 'events:manage' (checado no service). */
     @Patch(':reportId')
     @Roles(...ALL_ORG_ROLES)

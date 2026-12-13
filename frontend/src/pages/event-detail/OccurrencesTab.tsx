@@ -21,6 +21,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { hasPermission } from '@/utils/permissions';
 import { formatAppDate } from '@/utils/datetime';
 import { FilterChip } from '@/pages/course-detail/styles';
+import { OccurrenceDetailModal } from './OccurrenceDetailModal';
 import { TabBar, BarGroup, CompactList, CompactRow, RowMain, InlineAction, TypeIcon } from './ListParts';
 
 const OCCURRENCE_TYPES = [
@@ -113,6 +114,7 @@ export function OccurrencesTab({ eventId }: { eventId: string }) {
     const [isUploadingPendingFiles, setIsUploadingPendingFiles] = useState(false);
     const pendingFileInputRef = useRef<HTMLInputElement | null>(null);
     const [typeFilter, setTypeFilter] = useState<string>('all');
+    const [viewing, setViewing] = useState<OccurrenceReport | null>(null);
     const [attachmentsFor, setAttachmentsFor] = useState<OccurrenceReport | null>(null);
     const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
     const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
@@ -298,7 +300,7 @@ export function OccurrencesTab({ eventId }: { eventId: string }) {
                 <CompactList>
                     {listed.map((r) => {
                         const Icon = TYPE_ICON[r.type] ?? FileText;
-                        const entries: MenuEntry[] = [{ label: 'Anexos', icon: <Paperclip size={14} />, onSelect: () => setAttachmentsFor(r) }];
+                        const entries: MenuEntry[] = [{ label: 'Visualizar', icon: <Eye size={14} />, onSelect: () => setViewing(r) }, { label: 'Anexos', icon: <Paperclip size={14} />, onSelect: () => setAttachmentsFor(r) }];
                         if (canEditReport(r)) entries.push({ label: 'Editar', icon: <Pencil size={14} />, onSelect: () => openEdit(r) });
                         if (canRemove) {
                             entries.push({
@@ -311,7 +313,7 @@ export function OccurrencesTab({ eventId }: { eventId: string }) {
                         return (
                             <CompactRow key={r.id}>
                                 <TypeIcon title={OCCURRENCE_TYPES.find((t) => t.value === r.type)?.label ?? r.type}><Icon size={16} /></TypeIcon>
-                                <RowMain>
+                                <RowMain onClick={() => setViewing(r)} style={{ cursor: 'pointer' }} title="Ver ocorrência">
                                     <span className="title">{r.title}</span>
                                     {r.description && <span className="desc">{r.description}</span>}
                                     <span className="meta">
@@ -331,6 +333,16 @@ export function OccurrencesTab({ eventId }: { eventId: string }) {
                     {listed.length === 0 && <CompactRow><RowMain><span className="meta">Nenhuma ocorrência desse tipo.</span></RowMain></CompactRow>}
                 </CompactList>
             )}
+
+            <OccurrenceDetailModal
+                eventId={eventId}
+                report={viewing}
+                typeLabel={OCCURRENCE_TYPES.find((t) => t.value === viewing?.type)?.label ?? viewing?.type ?? ''}
+                TypeIconComponent={TYPE_ICON[viewing?.type ?? ''] ?? FileText}
+                onClose={() => setViewing(null)}
+                onEdit={viewing && canEditReport(viewing) ? () => { const r = viewing; setViewing(null); openEdit(r); } : undefined}
+                onManageAttachments={viewing && canEditReport(viewing) ? () => { const r = viewing; setViewing(null); setAttachmentsFor(r); } : undefined}
+            />
 
             <Modal
                 open={modalOpen}
