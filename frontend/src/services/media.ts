@@ -18,7 +18,8 @@ export type UploadContext =
     | 'avatars'
     | 'email-templates'
     | 'occurrence-audio'
-    | 'occurrence-files';
+    | 'occurrence-files'
+    | 'payable-files';
 
 export const mediaApi = {
     upload: async (file: File, context: UploadContext) => {

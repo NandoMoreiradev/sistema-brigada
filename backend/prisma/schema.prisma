@@ -64,6 +64,10 @@ model Organization {
   communications              Communication[]
   registrationRequests        RegistrationRequest[]
   registrationInvites         RegistrationInvite[]
+  suppliers                   Supplier[]
+  expenseCategories           ExpenseCategory[]
+  payables                    Payable[]
+  payableAlertSettings        PayableAlertSettings?
 
   @@index([parentOrganizationId])
 }
@@ -698,6 +702,7 @@ model Event {
   operation    EventOperation?
   meeting      Meeting?
   files        EventFile[]
+  payables     Payable[]
 
   @@index([organizationId])
   @@index([kind])
@@ -1419,4 +1424,179 @@ model RegistrationInvite {
   request       RegistrationRequest?
 
   @@index([organizationId, email])
+}
+
+// ================================= FINANCEIRO — CONTAS A PAGAR =================================
+// Decisão 80 (docs/decisoes.md). Valores em Decimal(14,2) — nunca Float. Datas de vencimento,
+// emissão e pagamento são só "dia" (@db.Date), no mesmo formato de ClassSession.date.
+// Os campos "...ByUserId" não têm FK para User de propósito (mesmo padrão de Event.createdByUserId):
+// a exclusão definitiva de uma pessoa não pode ser barrada por um lançamento financeiro dela.
+
+/// Quem recebe o pagamento (fornecedor, prestador, locador). Sem exclusão física quando já tem
+/// conta lançada: aí só se desativa (`active = false`), pra não apagar o histórico.
+model Supplier {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  /// CPF ou CNPJ, só dígitos.
+  document       String?
+  email          String?
+  phone          String?
+  /// Chave PIX e/ou dados bancários, texto livre, pra copiar na hora de pagar.
+  paymentInfo    String?  @db.Text
+  notes          String?  @db.Text
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  payables     Payable[]
+
+  @@index([organizationId, name])
+}
+
+/// Categoria de despesa (Aluguel, Material, Combustível...), catálogo por academia.
+model ExpenseCategory {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  payables     Payable[]
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+}
+
+/// Só o que é gravado: "vencida" e "parcial" são derivados (vencimento < hoje / paidAmount > 0).
+enum PayableStatus {
+  OPEN
+  PAID
+  CANCELLED
+}
+
+enum PayableGroupKind {
+  /// Compra dividida em N parcelas (o valor informado é o total).
+  INSTALLMENT
+  /// Despesa fixa que se repete todo mês (o valor informado é o de cada mês).
+  RECURRING
+}
+
+enum PaymentMethod {
+  PIX
+  BOLETO
+  TRANSFER
+  CASH
+  CARD
+  OTHER
+}
+
+model Payable {
+  id              String            @id @default(cuid())
+  organizationId  String
+  supplierId      String?
+  categoryId      String?
+  /// Centro de custo: turma ou evento (todo Course tem um Event). Opcional.
+  eventId         String?
+  description     String
+  /// Nº da nota fiscal / documento.
+  documentNumber  String?
+  /// Linha digitável ou código de barras do boleto, pra copiar com um clique.
+  barcode         String?
+  amount          Decimal           @db.Decimal(14, 2)
+  /// Soma de PayablePayment.amount não estornados (valor do título já abatido). Mantido em
+  /// transação a cada baixa/estorno; é o que permite filtrar e somar sem juntar as baixas.
+  paidAmount      Decimal           @default(0) @db.Decimal(14, 2)
+  issueDate       DateTime?         @db.Date
+  dueDate         DateTime          @db.Date
+  /// Mês de competência, "YYYY-MM".
+  competence      String?
+  notes           String?           @db.Text
+  status          PayableStatus     @default(OPEN)
+  cancelledAt     DateTime?
+  cancelReason    String?
+  /// Parcelas / recorrência: todas as contas geradas juntas dividem o groupId.
+  groupId         String?
+  groupKind       PayableGroupKind?
+  groupIndex      Int?
+  groupCount      Int?
+  createdByUserId String
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  supplier     Supplier?        @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  category     ExpenseCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  event        Event?           @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  payments     PayablePayment[]
+  files        PayableFile[]
+
+  @@index([organizationId, dueDate])
+  @@index([organizationId, status])
+  @@index([supplierId])
+  @@index([categoryId])
+  @@index([eventId])
+  @@index([groupId])
+}
+
+/// Uma baixa (pagamento, total ou parcial). `amount` é quanto do título foi abatido; juros/multa
+/// e desconto ficam à parte: o que saiu do caixa é amount + interest - discount.
+/// Estorno não apaga: marca `reversedAt` e a baixa deixa de contar em Payable.paidAmount.
+model PayablePayment {
+  id               String        @id @default(cuid())
+  payableId        String
+  amount           Decimal       @db.Decimal(14, 2)
+  interest         Decimal       @default(0) @db.Decimal(14, 2)
+  discount         Decimal       @default(0) @db.Decimal(14, 2)
+  paidAt           DateTime      @db.Date
+  method           PaymentMethod @default(PIX)
+  notes            String?       @db.Text
+  proofKey         String?
+  proofUrl         String?
+  proofName        String?
+  createdByUserId  String
+  createdAt        DateTime      @default(now())
+  reversedAt       DateTime?
+  reversedByUserId String?
+  reverseReason    String?
+
+  payable Payable @relation(fields: [payableId], references: [id], onDelete: Cascade)
+
+  @@index([payableId])
+}
+
+/// Boleto, nota fiscal etc. anexados à conta (o comprovante de pagamento fica na própria baixa).
+model PayableFile {
+  id               String   @id @default(cuid())
+  payableId        String
+  name             String
+  storageKey       String
+  url              String
+  mimeType         String?
+  uploadedByUserId String
+  createdAt        DateTime @default(now())
+
+  payable Payable @relation(fields: [payableId], references: [id], onDelete: Cascade)
+
+  @@index([payableId])
+}
+
+/// Aviso diário de contas a pagar (sino e, se ligado, e-mail) para quem tem `payables:manage`.
+/// Sem linha salva vale o padrão (ligado, 8h, 3 dias, sem e-mail) — a linha é criada no 1º envio ou ao salvar.
+model PayableAlertSettings {
+  id             String    @id @default(cuid())
+  organizationId String    @unique
+  enabled        Boolean   @default(true)
+  /// Hora do envio, 0–23, no fuso America/Sao_Paulo
+  sendHour       Int       @default(8)
+  /// Avisa as contas que vencem nos próximos N dias (0 = só as que vencem hoje); vencidas sempre entram
+  daysAhead      Int       @default(3)
+  emailEnabled   Boolean   @default(false)
+  /// Trava: no máximo um aviso por dia, mesmo com duas instâncias do servidor rodando o cron
+  lastSentAt     DateTime?
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 }

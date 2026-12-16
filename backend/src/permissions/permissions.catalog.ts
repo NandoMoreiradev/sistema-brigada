@@ -75,4 +75,11 @@ export const PERMISSIONS_CATALOG: PermissionCatalogEntry[] = [
         module: 'TRASH',
         group: 'Lixeira',
     },
+    {
+        id: 'payables:manage',
+        name: 'Gerenciar Contas a Pagar',
+        description: 'Permite lançar e pagar contas, e cadastrar fornecedores e categorias de despesa.',
+        module: 'PAYABLES',
+        group: 'Financeiro',
+    },
 ];

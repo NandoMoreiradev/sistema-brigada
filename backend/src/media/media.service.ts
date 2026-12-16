@@ -57,6 +57,7 @@ const allowedMimeTypes: Record<UploadContext, string[]> = {
     'email-templates': IMAGE_TYPES,
     'occurrence-audio': AUDIO_TYPES,
     'occurrence-files': [...DOCUMENT_TYPES, ...IMAGE_TYPES, ...VIDEO_TYPES],
+    'payable-files': [...DOCUMENT_TYPES, ...IMAGE_TYPES],
 };
 
 const DEFAULT_MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25MB

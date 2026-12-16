@@ -40,6 +40,7 @@ import { EmailTemplatesModule } from './email-templates/email-templates.module';
 import { TransactionalEmailModule } from './transactional-email/transactional-email.module';
 import { RegistrationsModule } from './registrations/registrations.module';
 import { TrashModule } from './trash/trash.module';
+import { PayablesModule } from './payables/payables.module';
 
 @Module({
     imports: [
@@ -63,6 +64,7 @@ import { TrashModule } from './trash/trash.module';
         TransactionalEmailModule,
         RegistrationsModule,
         TrashModule,
+        PayablesModule,
     ],
     controllers: [AppController],
 })

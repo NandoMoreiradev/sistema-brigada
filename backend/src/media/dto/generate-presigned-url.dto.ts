@@ -25,6 +25,8 @@ const allowedContexts = [
     'occurrence-audio',
     // OccurrenceReportFile.storageKey (fotos/documentos anexados a um relatório de ocorrência)
     'occurrence-files',
+    // PayableFile.storageKey e PayablePayment.proofKey (boleto, nota fiscal e comprovante de pagamento)
+    'payable-files',
     // User.avatarUrl
     'avatars',
     // Imagens inseridas no construtor visual de templates de e-mail (bloco "Imagem")

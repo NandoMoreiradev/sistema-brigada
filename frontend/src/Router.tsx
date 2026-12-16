@@ -41,6 +41,7 @@ import MyCourses from '@/pages/MyCourses';
 import MyCertificates from '@/pages/MyCertificates';
 import MyDesignations from '@/pages/MyDesignations';
 import Settings from '@/pages/Settings';
+import Payables from '@/pages/Payables';
 
 import { ProtectedRoute, PermissionRoute, SuperAdminRoute } from '@/components/common/ProtectedRoute';
 
@@ -87,6 +88,9 @@ export function Router() {
             </Route>
             <Route element={<PermissionRoute permission="registrations:manage" />}>
                 <Route path="/registrations" element={<Registrations />} />
+            </Route>
+            <Route element={<PermissionRoute permission="payables:manage" />}>
+                <Route path="/payables" element={<Payables />} />
             </Route>
 
             {/* Privadas — só SUPER_ADMIN */}

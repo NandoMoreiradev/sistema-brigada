@@ -29,6 +29,7 @@ import {
     PanelLeftClose,
     PanelLeftOpen,
     Ellipsis,
+    Wallet,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { hasPermission } from '@/utils/permissions';
@@ -608,6 +609,7 @@ export function MainLayout({ children }: { children: ReactNode }) {
               hasPermission(user, 'certificates:manage')
                   ? { to: '/certificates', label: 'Certificados', icon: Award }
                   : { to: '/my-certificates', label: 'Meus Certificados', icon: Award },
+              ...(hasPermission(user, 'payables:manage') ? [{ to: '/payables', label: 'Contas a pagar', icon: Wallet }] : []),
           ];
 
     const bottomCandidates: NavEntry[] = isSuperAdmin ? [{ to: '/admin/organizations', label: 'Academias', icon: Building2 }] : navItems;
